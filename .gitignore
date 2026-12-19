@@ -1,0 +1,25 @@
+# Local XcodeGen and Xcode outputs
+/build/
+/DerivedData/
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+*.xcuserstate
+*.xcresult/
+*.xcarchive/
+*.dSYM/
+*.app/
+*.appex/
+.DS_Store
+
+# Keep measurements, credentials, and signing materials off GitHub
+/Evidence/
+*.log
+**/__pycache__/
+.env
+.env.*
+*.p12
+*.mobileprovision
+*.provisionprofile
+*.pem
+*.key

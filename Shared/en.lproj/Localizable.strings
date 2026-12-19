@@ -1,0 +1,43 @@
+/* Menu bar and dashboard */
+"Open Codex Usage" = "Open Codex Usage";
+"Syncing…" = "Syncing…";
+"Refresh Now" = "Refresh Now";
+"Syncs every minute" = "Syncs every minute";
+"Quit Codex Usage" = "Quit Codex Usage";
+"Usage updated, but the local cache could not be saved." = "Usage updated, but the local cache could not be saved.";
+"Sync error" = "Sync error";
+"Refresh usage" = "Refresh usage";
+"Synced at %@" = "Synced at %@";
+"Waiting for first sync" = "Waiting for first sync";
+"Refreshes every minute · Shows remaining usage" = "Refreshes every minute · Shows remaining usage";
+
+/* Widget and status */
+"See remaining Codex usage and reset times." = "See remaining Codex usage and reset times.";
+"Synced %@" = "Synced %@";
+"Open the app to sync" = "Open the app to sync";
+"Cached" = "Cached";
+"Waiting" = "Waiting";
+"Synced" = "Synced";
+"Outdated" = "Outdated";
+
+/* Quota and accessibility */
+"Remaining" = "Remaining";
+"No data" = "No data";
+"Resets at %@" = "Resets at %@";
+"Reset time unavailable" = "Reset time unavailable";
+"Available resets %lld" = "Available resets %lld";
+"Reset count unavailable" = "Reset count unavailable";
+
+/* Widget connection */
+"Cannot listen on port %d. Quit any other copy of CodexUsage and refresh." = "Cannot listen on port %d. Quit any other copy of CodexUsage and refresh.";
+"Cannot start the widget connection. Refresh to try again." = "Cannot start the widget connection. Refresh to try again.";
+
+/* Codex CLI */
+"Codex CLI not found. Check the installation or CODEX_USAGE_CLI." = "Codex CLI not found. Check the installation or CODEX_USAGE_CLI.";
+"Could not start Codex CLI." = "Could not start Codex CLI.";
+"Codex CLI timed out. Try again." = "Codex CLI timed out. Try again.";
+"Codex CLI disconnected before replying." = "Codex CLI disconnected before replying.";
+"Codex CLI returned too much data." = "Codex CLI returned too much data.";
+"Unexpected reply. Check the Codex CLI version." = "Unexpected reply. Check the Codex CLI version.";
+"Could not read usage. Check your ChatGPT sign-in and network." = "Could not read usage. Check your ChatGPT sign-in and network.";
+"Codex reported no supported usage windows or reset count." = "Codex reported no supported usage windows or reset count.";

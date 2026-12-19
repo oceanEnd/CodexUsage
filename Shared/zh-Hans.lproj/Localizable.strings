@@ -1,0 +1,43 @@
+/* Menu bar and dashboard */
+"Open Codex Usage" = "打开 Codex Usage";
+"Syncing…" = "同步中…";
+"Refresh Now" = "立即刷新";
+"Syncs every minute" = "后台每分钟同步";
+"Quit Codex Usage" = "退出 Codex Usage";
+"Usage updated, but the local cache could not be saved." = "已获取额度，但本机缓存写入失败。";
+"Sync error" = "同步异常";
+"Refresh usage" = "刷新额度";
+"Synced at %@" = "同步于 %@";
+"Waiting for first sync" = "等待首次同步";
+"Refreshes every minute · Shows remaining usage" = "每分钟自动刷新 · 显示剩余额度";
+
+/* Widget and status */
+"See remaining Codex usage and reset times." = "查看 Codex 剩余额度与重置时间";
+"Synced %@" = "同步 %@";
+"Open the app to sync" = "打开 App 同步";
+"Cached" = "缓存";
+"Waiting" = "待同步";
+"Synced" = "已同步";
+"Outdated" = "待更新";
+
+/* Quota and accessibility */
+"Remaining" = "剩余额度";
+"No data" = "暂无数据";
+"Resets at %@" = "重置时间 %@";
+"Reset time unavailable" = "重置时间暂无";
+"Available resets %lld" = "可用重置 %lld 次";
+"Reset count unavailable" = "可用重置次数暂无";
+
+/* Widget connection */
+"Cannot listen on port %d. Quit any other copy of CodexUsage and refresh." = "无法监听本机端口 %d，请关闭重复运行的 CodexUsage 后刷新。";
+"Cannot start the widget connection. Refresh to try again." = "无法启动小组件的本机连接，请刷新重试。";
+
+/* Codex CLI */
+"Codex CLI not found. Check the installation or CODEX_USAGE_CLI." = "未找到 Codex CLI，请检查安装或 CODEX_USAGE_CLI 设置。";
+"Could not start Codex CLI." = "无法启动 Codex CLI。";
+"Codex CLI timed out. Try again." = "Codex CLI 请求超时，请重试。";
+"Codex CLI disconnected before replying." = "Codex CLI 在响应前断开连接。";
+"Codex CLI returned too much data." = "Codex 返回数据过大。";
+"Unexpected reply. Check the Codex CLI version." = "响应格式不兼容，请检查 Codex CLI 版本。";
+"Could not read usage. Check your ChatGPT sign-in and network." = "无法读取额度，请检查 ChatGPT 登录状态和网络。";
+"Codex reported no supported usage windows or reset count." = "Codex 未提供支持的额度窗口或重置次数。";
