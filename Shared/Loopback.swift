@@ -27,60 +27,25 @@ enum Loopback {
         return payload.snapshot
     }
 
+    static var parameters: NWParameters {
+        let tcp = NWParameters.tcp
+        tcp.requiredInterfaceType = .loopback
+        return tcp
+    }
+
     static func fetch(port: UInt16 = port, completion: @escaping (UsageSnapshot?) -> Void) {
-        guard port != 0, let endpoint = NWEndpoint.Port(rawValue: port) else {
-            completion(nil)
-            return
-        }
-        SnapshotRequest(port: endpoint, completion: completion).start()
-    }
-}
-
-private final class SnapshotRequest {
-    private let queue = DispatchQueue(label: "com.yan.CodexUsage.snapshot-client")
-    private let connection: NWConnection
-    private var data = Data()
-    private var completion: ((UsageSnapshot?) -> Void)?
-
-    init(port: NWEndpoint.Port, completion: @escaping (UsageSnapshot?) -> Void) {
-        self.completion = completion
-        let parameters = NWParameters.tcp
-        parameters.requiredInterfaceType = .loopback
-        connection = NWConnection(host: Loopback.host, port: port, using: parameters)
-    }
-
-    func start() {
-        // The state handler retains the request until finish clears it.
-        connection.stateUpdateHandler = { [self] state in
-            switch state {
-            case .ready: receive()
-            case .failed, .cancelled: finish(nil)
-            default: break
-            }
-        }
+        guard port != 0, let endpoint = NWEndpoint.Port(rawValue: port) else { return completion(nil) }
+        let queue = DispatchQueue(label: "com.yan.CodexUsage.snapshot-client")
+        let connection = NWConnection(host: host, port: endpoint, using: parameters)
         connection.start(queue: queue)
-        queue.asyncAfter(deadline: .now() + Loopback.timeout) { [weak self] in self?.finish(nil) }
-    }
 
-    private func receive() {
-        // Read at most one byte past the limit, including for a fragmented stream.
-        let size = min(4_096, Loopback.maxBytes - data.count + 1)
-        connection.receive(minimumIncompleteLength: 1, maximumLength: size) { [weak self] chunk, _, complete, error in
-            guard let self, self.completion != nil else { return }
-            if let chunk { self.data.append(chunk) }
-            guard self.data.count <= Loopback.maxBytes, error == nil else {
-                self.finish(nil)
-                return
-            }
-            if complete { self.finish(Loopback.decode(self.data)) } else { self.receive() }
+        // One bounded receive waits for EOF or the first excess byte, even across
+        // TCP fragments. Cancellation completes this same receive with an error.
+        let limit = maxBytes + 1
+        connection.receive(minimumIncompleteLength: limit, maximumLength: limit) { data, _, eof, error in
+            connection.cancel()
+            completion(eof && error == nil ? data.flatMap(decode) : nil)
         }
-    }
-
-    private func finish(_ snapshot: UsageSnapshot?) {
-        guard let completion else { return }
-        self.completion = nil
-        connection.stateUpdateHandler = nil
-        connection.cancel()
-        completion(snapshot)
+        queue.asyncAfter(deadline: .now() + timeout) { [weak connection] in connection?.cancel() }
     }
 }

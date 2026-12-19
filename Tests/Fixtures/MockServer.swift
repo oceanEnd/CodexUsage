@@ -26,8 +26,8 @@ enum MockServer {
         return object["params"] as? [String: Any] ?? [:]
     }
 
-    private static func send(_ text: String) {
-        FileHandle.standardOutput.write(Data(text.utf8))
+    private static func send(_ lines: String..., separator: String = "\n", terminator: String = "\n") {
+        FileHandle.standardOutput.write(Data((lines.joined(separator: separator) + terminator).utf8))
     }
 
     static func run(_ scenario: String) throws {
@@ -37,59 +37,43 @@ enum MockServer {
               info["name"] as? String == "codex_usage",
               let version = info["version"] as? String, !version.isEmpty else { exit(2) }
         switch scenario {
-        case "early-exit":
-            return
+        case "early-exit": return
+        case "timeout": return Thread.sleep(forTimeInterval: 2)
         case "initialize-error":
-            send("{\"id\":1,\"error\":{\"message\":\"private-fixture-error\"}}\n")
-            return
+            return send(#"{"id":1,"error":{"message":"private-fixture-error"}}"#)
         case "broken-pipe":
             try FileHandle.standardInput.close()
-            send("{\"id\":1,\"result\":{}}\n")
-            Thread.sleep(forTimeInterval: 0.2)
-            return
+            send(#"{"id":1,"result":{}}"#)
+            return Thread.sleep(forTimeInterval: 0.2)
         case "inherited-output":
             // Our child keeps stdout open even after the server process exits.
-            let holder = Process()
-            holder.executableURL = URL(fileURLWithPath: "/bin/sleep")
-            holder.arguments = ["2"]
-            holder.standardOutput = FileHandle.standardOutput
-            try holder.run()
-            return
-        case "timeout":
-            Thread.sleep(forTimeInterval: 2)
+            _ = try Process.run(URL(fileURLWithPath: "/bin/sleep"), arguments: ["2"])
             return
         case "oversized":
             let block = Data(repeating: 65, count: 16 * 1024)
             for _ in 0...512 { FileHandle.standardOutput.write(block) }
             return
-        default:
-            break
+        default: break
         }
 
         // Interleaved notifications, an inbound request with our ID, a
         // premature response, CRLF and a reply split across two writes.
-        send("\n{\"method\":\"notice\"}\n{\"id\":1,\"method\":\"other\"}\n")
-        send("{\"id\":2,\"result\":{}}\r\n{\"id\":1,\"res")
+        send("", #"{"method":"notice"}"#, #"{"id":1,"method":"other"}"#)
+        send(#"{"id":2,"result":{}}"#, #"{"id":1,"res"#, separator: "\r\n", terminator: "")
         Thread.sleep(forTimeInterval: 0.01)
-        send("ult\":{\"userAgent\":\"fixture\"}}\n")
+        send(#"ult":{"userAgent":"fixture"}}"#)
         _ = receive("initialized")
         let read = receive("account/rateLimits/read", id: 2)
         guard read.count == 1, read["excludeResetCreditDetails"] as? Bool == true else { exit(2) }
-        send("{\"id\":1,\"result\":{}}\n{\"id\":\"unknown\",\"result\":{}}\n")
+        send(#"{"id":1,"result":{}}"#, #"{"id":"unknown","result":{}}"#)
         FileHandle.standardError.write(Data("private-fixture-log".utf8))
         switch scenario {
-        case "success":
-            send("{\"id\":2,\"result\":\(usage)}\n")
-        case "read-error":
-            send("{\"id\":2,\"error\":{\"code\":-1,\"message\":\"private-fixture-error\"}}\n")
-        case "empty":
-            send("{\"id\":2,\"result\":{\"rateLimits\":{}}}\n")
-        case "invalid":
-            send("{\"id\":2,\"result\":{\"rateLimits\":{\"primary\":false}}}\n")
-        case "malformed":
-            send("private-fixture-invalid-json\n")
-        default:
-            exit(2)
+        case "success": send(#"{"id":2,"result":\#(usage)}"#)
+        case "read-error": send(#"{"id":2,"error":{"code":-1,"message":"private-fixture-error"}}"#)
+        case "empty": send(#"{"id":2,"result":{"rateLimits":{}}}"#)
+        case "invalid": send(#"{"id":2,"result":{"rateLimits":{"primary":false}}}"#)
+        case "malformed": send("private-fixture-invalid-json")
+        default: exit(2)
         }
     }
 }

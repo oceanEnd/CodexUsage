@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import os
 
 private let fixture = UsageSnapshot(
     updatedAt: Date(timeIntervalSince1970: 1_700_000_000),
@@ -12,19 +13,17 @@ private func checkSchema() throws {
     let encoded = Loopback.encode(fixture)!
     precondition(Loopback.decode(encoded)?.short?.remaining == 77)
     precondition(Loopback.decode(Data("garbage".utf8)) == nil)
-    var invalid = Loopback.Payload(snapshot: fixture)
-    invalid.version = 999
-    let wrongVersion = try JSONEncoder().encode(invalid)
-    precondition(Loopback.decode(wrongVersion) == nil)
-    invalid = Loopback.Payload(snapshot: fixture)
-    invalid.snapshot.short?.windowDurationMins = 60
-    let wrongWindow = try JSONEncoder().encode(invalid)
-    precondition(Loopback.decode(wrongWindow) == nil)
-    precondition(Loopback.encode(invalid.snapshot) == nil)
+    var invalid = fixture
+    invalid.short?.windowDurationMins = 60
+    for payload in [Loopback.Payload(version: 999, snapshot: fixture), .init(snapshot: invalid)] {
+        let data = try JSONEncoder().encode(payload)
+        precondition(Loopback.decode(data) == nil)
+    }
+    precondition(Loopback.encode(invalid) == nil)
     print("PASS schema, malformed payload, unsupported version and wrong window")
 }
 
-private func start(_ server: SnapshotServer, expectConflict: Bool = false) -> UInt16 {
+private func start(_ server: SnapshotServer, expectConflict: Bool = false) -> UInt16? {
     let ready = DispatchSemaphore(value: 0)
     var port: UInt16?
     server.status = { [weak server] error in
@@ -35,51 +34,44 @@ private func start(_ server: SnapshotServer, expectConflict: Bool = false) -> UI
     server.start()
     server.start() // Must be idempotent.
     precondition(ready.wait(timeout: .now() + 5) == .success, "Listener did not settle")
-    if expectConflict { return 0 }
-    guard let port, port > 0 else { fatalError("No dynamic port") }
     return port
 }
 
-private func fetch(_ port: UInt16) -> UsageSnapshot? {
-    let done = DispatchSemaphore(value: 0)
-    var result: UsageSnapshot?
-    Loopback.fetch(port: port) { snapshot in
-        result = snapshot
-        done.signal()
+private func checkFetch(_ port: UInt16, _ failure: String, count: Int = 1, matches: @escaping (UsageSnapshot?) -> Bool) {
+    let done = DispatchGroup()
+    for _ in 0..<count {
+        done.enter()
+        Loopback.fetch(port: port) { snapshot in
+            precondition(matches(snapshot), failure)
+            done.leave()
+        }
     }
     precondition(done.wait(timeout: .now() + 5) == .success, "Fetch did not complete")
-    return result
 }
 
 private func checkServer() {
     let server = SnapshotServer(port: 0)
     defer { server.stop() }
-    let port = start(server)
-    precondition(fetch(port) == nil, "Server must not invent a snapshot")
+    guard let port = start(server), port > 0 else { fatalError("No dynamic port") }
+    checkFetch(port, "Server must not invent a snapshot") { $0 == nil }
     server.update(fixture)
     let conflict = SnapshotServer(port: port)
     defer { conflict.stop() }
-    _ = start(conflict, expectConflict: true)
-    let done = DispatchGroup()
-    for _ in 0..<4 {
-        done.enter()
-        Loopback.fetch(port: port) { snapshot in
-            precondition(snapshot?.short?.remaining == 77 && snapshot?.weekly?.remaining == 53)
-            precondition(snapshot?.short?.resetsAt == 1_800_000_000 && snapshot?.resets == 3)
-            done.leave()
-        }
+    precondition(start(conflict, expectConflict: true) == nil, "Unexpected port after conflict")
+    checkFetch(port, "Unexpected concurrent read", count: 4) { snapshot in
+        snapshot?.short?.remaining == 77 && snapshot?.weekly?.remaining == 53 &&
+            snapshot?.short?.resetsAt == 1_800_000_000 && snapshot?.resets == 3
     }
-    precondition(done.wait(timeout: .now() + 5) == .success, "Concurrent reads stalled")
-    var replacement = fixture
-    replacement.resets = 0
-    server.update(replacement)
-    replacement.resets = -1
-    server.update(replacement)
-    precondition(fetch(port)?.resets == 0, "Invalid update displaced last good snapshot")
+    for resets in [0, -1] {
+        var replacement = fixture
+        replacement.resets = resets
+        server.update(replacement)
+    }
+    checkFetch(port, "Invalid update displaced last good snapshot") { $0?.resets == 0 }
     server.invalidate()
-    precondition(fetch(port) == nil, "A failed sync must not appear as a live read")
+    checkFetch(port, "A failed sync must not appear as a live read") { $0 == nil }
     server.update(fixture)
-    precondition(fetch(port)?.resets == 3, "The first good result must restore the widget")
+    checkFetch(port, "The first good result must restore the widget") { $0?.resets == 3 }
     print("PASS empty host, port conflict, concurrent reads, invalidation and recovery")
 }
 
@@ -88,20 +80,16 @@ private func checkServer() {
 private func checkPeer(_ data: Data?, shouldDecode: Bool) throws {
     let queue = DispatchQueue(label: "bridge.tests.peer")
     let ready = DispatchSemaphore(value: 0)
-    let parameters = NWParameters.tcp
-    parameters.requiredInterfaceType = .loopback
+    let parameters = Loopback.parameters
     parameters.requiredLocalEndpoint = .hostPort(host: Loopback.host, port: .any)
     let listener = try NWListener(using: parameters)
-    var client: NWConnection?
+    let client = OSAllocatedUnfairLock<NWConnection?>(initialState: nil)
     listener.stateUpdateHandler = { state in
-        switch state {
-        case .ready: ready.signal()
-        case .failed(let error): fatalError("Test peer failed: \(error)")
-        default: break
-        }
+        if case .ready = state { ready.signal() }
+        if case .failed(let error) = state { fatalError("Test peer failed: \(error)") }
     }
     listener.newConnectionHandler = { connection in
-        client = connection
+        client.withLock { $0 = connection }
         connection.start(queue: queue)
         if let data {
             connection.send(content: data, contentContext: .finalMessage, isComplete: true,
@@ -109,19 +97,19 @@ private func checkPeer(_ data: Data?, shouldDecode: Bool) throws {
         }
     }
     listener.start(queue: queue)
-    defer { queue.sync { client?.cancel(); listener.cancel() } }
     precondition(ready.wait(timeout: .now() + 5) == .success)
     let before = DispatchTime.now()
-    let result = fetch(listener.port!.rawValue)
-    precondition((result != nil) == shouldDecode)
+    checkFetch(listener.port!.rawValue, "Unexpected peer response") { ($0 != nil) == shouldDecode }
     if data == nil {
         precondition(DispatchTime.now() >= before + .milliseconds(1_500), "Idle peer closed unexpectedly")
     }
+    listener.cancel()
+    client.withLock { $0?.cancel() }
 }
 
 try checkSchema()
 if CommandLine.arguments.dropFirst() == ["--live"] {
-    precondition(fetch(Loopback.port) != nil, "No valid snapshot from running app")
+    checkFetch(Loopback.port, "No valid snapshot from running app") { $0 != nil }
     print("PASS running host supplied a valid snapshot")
 } else {
     precondition(CommandLine.arguments.count == 1, "Usage: test-bridge.sh [--live]")

@@ -1,4 +1,5 @@
 import SwiftUI
+import WidgetKit
 
 // Keep the widget and dashboard consistent across system themes.
 enum UsageStyle {
@@ -8,29 +9,34 @@ enum UsageStyle {
     static let background = Color(red: 0.94, green: 0.97, blue: 0.96)
 }
 
-struct QuotaView: View {
-    let title: String
-    let window: UsageWindow?
+private struct UsageDetails {
+    let snapshot: UsageSnapshot?
+    let now: Date
     var compact = false
-    var expanded = false
-    var now = Date()
+    var expanded = true
 
-    private var remaining: String? { window?.remaining.map { "\($0)%" } }
-    private var resetTime: String? { window?.resetDate.map { UsageDate.reset($0, now: now) } }
+    var syncedAt: String? { snapshot.map { UsageDate.reset($0.updatedAt, now: now) } }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 2 : (expanded ? 10 : 6)) {
+    @ViewBuilder var cards: some View {
+        card("5h", icon: "clock", window: snapshot?.short)
+        card("Week", icon: "calendar", window: snapshot?.weekly)
+    }
+
+    private func card(_ title: String, icon: String, window: UsageWindow?) -> some View {
+        let remaining = window?.remaining.map { "\($0)%" }
+        let reset = window?.resetDate.map { UsageDate.reset($0, now: now) }
+        let shape = RoundedRectangle(cornerRadius: expanded ? 20 : 13)
+        let gradient = [UsageStyle.green, Color(red: 0.28, green: 0.83, blue: 0.57)]
+        return VStack(alignment: .leading, spacing: compact ? 2 : (expanded ? 10 : 6)) {
             HStack(spacing: 10) {
                 if expanded {
-                    Image(systemName: title == "5h" ? "clock" : "calendar")
-                        .font(.system(size: 23, weight: .semibold))
-                        .foregroundStyle(UsageStyle.green)
-                        .frame(width: 46, height: 46)
+                    Image(systemName: icon).font(.system(size: 23, weight: .semibold))
+                        .foregroundStyle(UsageStyle.green).frame(width: 46, height: 46)
                         .background(UsageStyle.green.opacity(0.10), in: RoundedRectangle(cornerRadius: 15))
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.system(size: expanded ? 27 : (compact ? 15 : 13), weight: .bold, design: .rounded))
-                    if expanded { Text(String(localized: "Remaining")).font(.caption).foregroundStyle(UsageStyle.muted) }
+                    if expanded { Text("Remaining").font(.caption).foregroundStyle(UsageStyle.muted) }
                 }
                 Spacer(minLength: 2)
                 Text(remaining ?? "—")
@@ -38,56 +44,43 @@ struct QuotaView: View {
                     .monospacedDigit().foregroundStyle(UsageStyle.green)
             }
             GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(UsageStyle.green.opacity(0.10))
-                    Capsule().fill(LinearGradient(colors: [UsageStyle.green, Color(red: 0.28, green: 0.83, blue: 0.57)], startPoint: .leading, endPoint: .trailing))
-                        .frame(width: geometry.size.width * Double(window?.remaining ?? 0) / 100)
-                }
-            }.frame(height: expanded ? 11 : (compact ? 3 : 7))
-                .accessibilityLabel(String(localized: "Remaining"))
-                .accessibilityValue(remaining ?? String(localized: "No data"))
+                Capsule().fill(.linearGradient(colors: gradient, startPoint: .leading, endPoint: .trailing))
+                    .frame(width: geometry.size.width * Double(window?.remaining ?? 0) / 100)
+            }.background(UsageStyle.green.opacity(0.10), in: Capsule())
+                .frame(height: expanded ? 11 : (compact ? 3 : 7))
+                .accessibilityLabel("Remaining").accessibilityValue(remaining ?? String(localized: "No data"))
             HStack(spacing: 4) {
                 Image(systemName: "clock").font(.system(size: compact ? 9 : 10))
-                Text(resetTime ?? "—")
-                    .font(.system(size: compact ? 10 : 11)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
+                Text(reset ?? "—").font(.system(size: compact ? 10 : 11))
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
             }.foregroundStyle(UsageStyle.muted)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(resetTime.map { String(localized: "Resets at \($0)") } ?? String(localized: "Reset time unavailable"))
-        }
-        .foregroundStyle(UsageStyle.ink)
-        .padding(expanded ? 17 : (compact ? 0 : 8))
-        .background(expanded || !compact ? Color.white.opacity(0.9) : .clear, in: RoundedRectangle(cornerRadius: expanded ? 20 : 13))
-        .overlay { if expanded { RoundedRectangle(cornerRadius: 20).stroke(UsageStyle.green.opacity(0.12), lineWidth: 1) } }
+                .accessibilityLabel(reset.map { String(localized: "Resets at \($0)") }
+                                    ?? String(localized: "Reset time unavailable"))
+        }.padding(expanded ? 17 : (compact ? 0 : 8))
+            .background(compact ? .clear : Color.white.opacity(0.9), in: shape)
+            .overlay { if expanded { shape.stroke(UsageStyle.green.opacity(0.12), lineWidth: 1) } }
     }
-}
 
-struct SyncLabel: View {
-    var text: String
-    var healthy: Bool
-    var fontSize: CGFloat = 11
-    var body: some View {
-        HStack(spacing: 5) {
+    func syncLabel(_ message: String?) -> some View {
+        let healthy = message == nil && UsageDate.isFresh(snapshot, now: now)
+        return HStack(spacing: 5) {
             Circle().fill(healthy ? UsageStyle.green : Color.orange).frame(width: 6, height: 6)
-            Text(text).font(.system(size: fontSize, weight: .medium))
-                .lineLimit(1).minimumScaleFactor(0.8)
+            Text(message ?? UsageDate.status(snapshot, now: now))
+                .font(.system(size: compact ? 12 : 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
         }.foregroundStyle(UsageStyle.muted)
     }
-}
 
-struct ResetBadge: View {
-    var count: Int?
-    var compact = false
-    var fontSize: CGFloat? = nil
-    var body: some View {
-        HStack(spacing: 0) {
+    var resetBadge: some View {
+        let count = snapshot?.resets
+        return HStack(spacing: 0) {
             Image(systemName: "sparkles")
             Text("×\(count.map(String.init) ?? "—")")
-        }
-        .accessibilityElement(children: .ignore)
-        .font(.system(size: fontSize ?? (compact ? 9 : 12), weight: .semibold))
-        .foregroundStyle(Color(red: 0.55, green: 0.39, blue: 0.08))
-        .accessibilityLabel(count.map { String(localized: "Available resets \($0)") }
-                            ?? String(localized: "Reset count unavailable"))
+        }.font(.system(size: compact ? 10 : (expanded ? 12 : 9), weight: .semibold))
+            .foregroundStyle(Color(red: 0.55, green: 0.39, blue: 0.08))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(count.map { String(localized: "Available resets \($0)") }
+                                ?? String(localized: "Reset count unavailable"))
     }
 }
 
@@ -98,13 +91,9 @@ struct UsageDashboard: View {
     var now = Date()
     var refresh: () -> Void
 
-    private var status: String {
-        if loading { return String(localized: "Syncing…") }
-        if error != nil { return String(localized: "Sync error") }
-        return UsageDate.status(snapshot, now: now)
-    }
-
     var body: some View {
+        let details = UsageDetails(snapshot: snapshot, now: now)
+        let status = loading ? String(localized: "Syncing…") : error.map { _ in String(localized: "Sync error") }
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
                 Image(systemName: "terminal.fill").font(.system(size: 25)).foregroundStyle(UsageStyle.green)
@@ -118,76 +107,58 @@ struct UsageDashboard: View {
             }
             Divider().overlay(UsageStyle.green.opacity(0.08))
             HStack {
-                SyncLabel(text: status, healthy: !loading && error == nil && UsageDate.isFresh(snapshot, now: now))
+                details.syncLabel(status)
                 Spacer()
                 Button(action: refresh) {
-                    Image(systemName: "arrow.clockwise").font(.system(size: 16, weight: .medium))
-                        .frame(width: 34, height: 30)
-                }.buttonStyle(.bordered).tint(UsageStyle.green).disabled(loading).help(String(localized: "Refresh usage"))
-                    .accessibilityLabel(String(localized: "Refresh usage"))
+                    Label("Refresh usage", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                        .font(.system(size: 16, weight: .medium)).frame(width: 34, height: 30)
+                }.buttonStyle(.bordered).tint(UsageStyle.green).disabled(loading).help("Refresh usage")
             }
-            QuotaView(title: "5h", window: snapshot?.short, expanded: true, now: now)
-            QuotaView(title: "Week", window: snapshot?.weekly, expanded: true, now: now)
+            details.cards
             HStack {
-                ResetBadge(count: snapshot?.resets)
+                details.resetBadge
                 Spacer()
-                Text(snapshot.map { String(localized: "Synced at \(UsageDate.reset($0.updatedAt, now: now))") } ?? String(localized: "Waiting for first sync"))
+                Text(details.syncedAt.map { String(localized: "Synced at \($0)") } ?? String(localized: "Waiting for first sync"))
                     .font(.system(size: 10)).foregroundStyle(UsageStyle.muted)
             }
             if let error { Text(error).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
-            Text(String(localized: "Refreshes every minute · Shows remaining usage")).font(.system(size: 10)).foregroundStyle(UsageStyle.muted)
+            Text("Refreshes every minute · Shows remaining usage").font(.system(size: 10)).foregroundStyle(UsageStyle.muted)
         }.padding(22).frame(width: 390).foregroundStyle(UsageStyle.ink).background(UsageStyle.background)
             .environment(\.colorScheme, .light)
     }
 }
 
 struct UsageWidgetPanel: View {
+    @Environment(\.widgetFamily) private var family
     var snapshot: UsageSnapshot?
     var cached = false
-    var small = false
-    var large = false
+    // Standalone previews can override the WidgetKit family.
+    var small: Bool?
+    var large: Bool?
     var now = Date()
 
-    private var syncLabel: some View {
-        SyncLabel(
-            text: cached && snapshot != nil ? String(localized: "Cached") : UsageDate.status(snapshot, now: now),
-            healthy: !cached && UsageDate.isFresh(snapshot, now: now),
-            fontSize: small ? 12 : 11
-        )
-    }
-
     var body: some View {
+        let small = small ?? (family == .systemSmall)
+        let large = large ?? (family == .systemLarge)
+        let details = UsageDetails(snapshot: snapshot, now: now, compact: small, expanded: large)
+        let sync = details.syncLabel(cached && snapshot != nil ? String(localized: "Cached") : nil)
         VStack(alignment: .leading, spacing: small ? 5 : 8) {
-            HStack(spacing: 5) {
-                HStack(spacing: 6) {
-                    Image(systemName: "terminal.fill")
-                        .foregroundStyle(UsageStyle.green)
-                    Text("Codex")
-                }.font(.system(size: 14, weight: .bold, design: .rounded))
-                Spacer(minLength: 2)
-                if !small { syncLabel }
-            }
+            HStack(spacing: 6) {
+                Image(systemName: "terminal.fill").foregroundStyle(UsageStyle.green)
+                Text("Codex")
+                Spacer(minLength: 0)
+                if !small { sync }
+            }.font(.system(size: 14, weight: .bold, design: .rounded))
             Spacer(minLength: 0)
-            if small || large {
-                QuotaView(title: "5h", window: snapshot?.short, compact: small, expanded: large, now: now)
-                QuotaView(title: "Week", window: snapshot?.weekly, compact: small, expanded: large, now: now)
-            } else {
-                HStack(spacing: 8) {
-                    QuotaView(title: "5h", window: snapshot?.short, now: now)
-                    QuotaView(title: "Week", window: snapshot?.weekly, now: now)
-                }
-            }
+            if small || large { details.cards } else { HStack(spacing: 8) { details.cards } }
             Spacer(minLength: 0)
             HStack(spacing: 2) {
-                if small {
-                    syncLabel
-                } else {
-                    Text(snapshot.map { String(localized: "Synced \(UsageDate.reset($0.updatedAt, now: now))") }
-                         ?? String(localized: "Open the app to sync"))
+                if small { sync } else {
+                    Text(details.syncedAt.map { String(localized: "Synced \($0)") } ?? String(localized: "Open the app to sync"))
                         .font(.system(size: 9)).foregroundStyle(UsageStyle.muted)
                 }
                 Spacer(minLength: 1)
-                ResetBadge(count: snapshot?.resets, compact: !large, fontSize: small ? 10 : nil)
+                details.resetBadge
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
             .foregroundStyle(UsageStyle.ink).environment(\.colorScheme, .light)

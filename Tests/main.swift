@@ -11,8 +11,7 @@ func decode(_ json: String) throws -> UsageSnapshot {
     try JSONDecoder().decode(UsageResponse.self, from: Data(json.utf8)).snapshot(now: reference)
 }
 
-func testUsage() throws {
-    let swapped = try decode(MockServer.usage)
+func testUsage(_ swapped: UsageSnapshot) throws {
     precondition(swapped.short?.remaining == 72 && swapped.weekly?.remaining == 45)
     precondition(swapped.resets == 3 && swapped.updatedAt == reference)
     precondition(swapped.short?.resetDate?.timeIntervalSince1970 == 1_789_834_038)
@@ -26,33 +25,29 @@ func testUsage() throws {
         """)
         precondition(single.short?.remaining == 90 && single.resets == 0)
     }
-    let unrelated = try decode("""
-    {"rateLimits":\(legacy),"rateLimitsByLimitId":{"other":\(legacy)}}
-    """)
+    let unrelated = try decode(#"{"rateLimits":\#(legacy),"rateLimitsByLimitId":{"other":\#(legacy)}}"#)
     precondition(unrelated.short == nil && !unrelated.isValid(now: reference))
-    let wrongID = try decode("""
-    {"rateLimits":{"limitId":"other","primary":{"usedPercent":10,"windowDurationMins":300}}}
-    """)
-    precondition(wrongID.short == nil)
-    let unknown = try decode("""
-    {"rateLimits":{"primary":{"usedPercent":10},"secondary":{"usedPercent":90,"windowDurationMins":60}}}
-    """)
-    precondition(unknown.short == nil && unknown.weekly == nil)
+    for limits in [
+        #"{"limitId":"other","primary":{"usedPercent":10,"windowDurationMins":300}}"#,
+        #"{"primary":{"usedPercent":10},"secondary":{"usedPercent":90,"windowDurationMins":60}}"#
+    ] {
+        let unknown = try decode(#"{"rateLimits":\#(limits)}"#)
+        precondition(unknown.short == nil && unknown.weekly == nil, limits)
+    }
     let onlyReset = try decode(#"{"rateLimitResetCredits":{"availableCount":0}}"#)
     precondition(onlyReset.isValid(now: reference) && onlyReset.resets == 0)
     let missing = try decode("{}")
     precondition(!missing.isValid(now: reference))
     precondition((try? decode("{bad json}")) == nil)
-    precondition(UsageWindow(usedPercent: 120).remaining == 0)
-    precondition(UsageWindow(usedPercent: -10).remaining == 100)
-    precondition(UsageWindow(usedPercent: 23.6).remaining == 76)
-    precondition(UsageWindow(usedPercent: .nan).remaining == nil)
-    precondition(UsageWindow().remaining == nil)
+    let percentages: [(Double?, Int?)] = [(120, 0), (-10, 100), (23.6, 76), (.nan, nil), (nil, nil)]
+    for (used, remaining) in percentages {
+        precondition(UsageWindow(usedPercent: used).remaining == remaining, "Used \(String(describing: used))")
+    }
     precondition(UsageWindow(resetsAt: 1_789_834_038_000).resetDate == nil)
     print("PASS  Usage windows, product selection, reset counts and unknown data")
 }
 
-func testDates() throws {
+func testDates(_ snapshot: UsageSnapshot) {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
     let today = calendar.date(from: DateComponents(year: 2026, month: 9, day: 20, hour: 23, minute: 45))!
@@ -62,20 +57,18 @@ func testDates() throws {
     precondition(UsageDate.reset(today, now: today, calendar: calendar, locale: zh) == "23:45")
     precondition(UsageDate.reset(tomorrow, now: today, calendar: calendar, locale: zh) == "9月21日 00:05")
     precondition(UsageDate.reset(today, now: tomorrow, calendar: calendar, locale: en) == "Sep 20 23:45")
-    let snapshot = try decode(MockServer.usage)
-    precondition(UsageDate.isFresh(snapshot, now: reference.addingTimeInterval(900)))
-    precondition(!UsageDate.isFresh(snapshot, now: reference.addingTimeInterval(901)))
-    precondition(!UsageDate.isFresh(snapshot, now: reference.addingTimeInterval(-61)))
+    for (age, fresh) in [(900.0, true), (901, false), (-61, false)] {
+        precondition(UsageDate.isFresh(snapshot, now: reference.addingTimeInterval(age)) == fresh, "Age \(age)")
+    }
     precondition(!UsageDate.isFresh(nil, now: reference))
     print("PASS  Local dates, midnight rollover, clock skew and freshness")
 }
 
-func testCacheAndDiscovery() throws {
+func testCacheAndDiscovery(_ snapshot: UsageSnapshot) throws {
     let manager = FileManager.default
     let directory = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     let cache = directory.appendingPathComponent("usage.json")
     defer { try? manager.removeItem(at: directory) }
-    let snapshot = try decode(MockServer.usage)
     try SnapshotCache.write(snapshot, to: cache)
     let raw = try String(contentsOf: cache, encoding: .utf8)
     precondition(!raw.contains("private-fixture"))
@@ -84,44 +77,40 @@ func testCacheAndDiscovery() throws {
     invalid.resets = -1
     precondition((try? SnapshotCache.write(invalid, to: cache)) == nil)
     precondition(SnapshotCache.read(from: cache)?.resets == 3)
-    try JSONEncoder().encode(invalid).write(to: cache)
-    precondition(SnapshotCache.read(from: cache) == nil)
-    try Data(repeating: 65, count: 16_385).write(to: cache)
-    precondition(SnapshotCache.read(from: cache) == nil)
+    for corrupt in [try JSONEncoder().encode(invalid), Data(repeating: 65, count: 16_385)] {
+        try corrupt.write(to: cache)
+        precondition(SnapshotCache.read(from: cache) == nil)
+    }
 
     let cli = directory.appendingPathComponent("codex")
     let env = ["PATH": ".::\(directory.path)"]
     try manager.createSymbolicLink(atPath: cli.path, withDestinationPath: "/bin/echo")
     precondition(CodexClient.executable(environment: env, installedPaths: []) == cli.path)
     precondition(CodexClient.executable(environment: env, installedPaths: ["/bin/sh"]) == "/bin/sh")
-    for path in ["./codex", "", cache.path, directory.path] {
-        precondition(CodexClient.executable(environment: ["CODEX_USAGE_CLI": path], installedPaths: ["/bin/sh"]) == nil)
+    for path in ["./codex", "", cache.path, directory.path, cli.path] {
+        let override = ["CODEX_USAGE_CLI": path]
+        let match = CodexClient.executable(environment: override, installedPaths: ["/bin/sh"])
+        precondition(match == (path == cli.path ? cli.path : nil))
     }
-    let override = ["CODEX_USAGE_CLI": cli.path]
-    precondition(CodexClient.executable(environment: override, installedPaths: ["/bin/sh"]) == cli.path)
     print("PASS  Redacted cache, validation, executable precedence and symlinks")
 }
 
 func testProcess() throws {
     let binary = URL(fileURLWithPath: CommandLine.arguments[0]).path
-    do {
-        _ = try CodexClient.fetch(path: binary + "/does-not-exist")
-        fatalError("A missing executable must fail to launch")
-    } catch UsageFailure.launch {}
-
-    let snapshot = try CodexClient.fetch(path: binary, timeout: 5, environment: ["FIXTURE": "success"])
-    precondition(snapshot.short?.remaining == 72 && snapshot.weekly?.remaining == 45 && snapshot.resets == 3)
-    let failures: [(String, UsageFailure)] = [
+    let scenarios: [(String, UsageFailure?)] = [
+        ("missing-executable", .launch), ("success", nil),
         ("initialize-error", .rejected), ("read-error", .rejected),
         ("malformed", .incompatible), ("invalid", .incompatible), ("empty", .unavailable),
         ("early-exit", .disconnected), ("broken-pipe", .disconnected), ("oversized", .oversized),
         ("timeout", .timeout), ("inherited-output", .timeout)
     ]
-    for (scenario, expected) in failures {
+    for (scenario, expected) in scenarios {
+        let path = scenario == "missing-executable" ? binary + "/does-not-exist" : binary
         do {
-            _ = try CodexClient.fetch(path: binary, timeout: expected == .timeout ? 0.3 : 5,
-                                      environment: ["FIXTURE": scenario])
-            fatalError("Unexpected success in \(scenario)")
+            let snapshot = try CodexClient.fetch(path: path, timeout: expected == .timeout ? 0.3 : 5,
+                                                 environment: ["FIXTURE": scenario])
+            precondition(expected == nil, "Unexpected success in \(scenario)")
+            precondition(snapshot.short?.remaining == 72 && snapshot.weekly?.remaining == 45 && snapshot.resets == 3)
         } catch let error as UsageFailure {
             precondition(error == expected, "Unexpected error in \(scenario): \(error)")
             precondition(!error.localizedDescription.contains("private-fixture"))
@@ -130,9 +119,10 @@ func testProcess() throws {
     print("PASS  Offline CLI handshake, framing, failures, SIGPIPE, size limit and bounded reads")
 }
 
-try testUsage()
-try testDates()
-try testCacheAndDiscovery()
+let fixture = try decode(MockServer.usage)
+try testUsage(fixture)
+testDates(fixture)
+try testCacheAndDiscovery(fixture)
 try testProcess()
 
 if CommandLine.arguments.dropFirst().elementsEqual(["--live"]) {

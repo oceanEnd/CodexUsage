@@ -1,31 +1,18 @@
 import Darwin
 import Foundation
 
-// Errors are safe to display verbatim. The server's error text, stderr and
-// malformed responses can contain account data and local filesystem paths.
-enum UsageFailure: LocalizedError {
-    case missingCLI, launch, timeout, disconnected, oversized, incompatible, rejected, unavailable
+// Only show these local messages. CLI errors and stderr can contain account data or paths.
+enum UsageFailure: String, LocalizedError {
+    case missingCLI = "Codex CLI not found. Check the installation or CODEX_USAGE_CLI."
+    case launch = "Could not start Codex CLI."
+    case timeout = "Codex CLI timed out. Try again."
+    case disconnected = "Codex CLI disconnected before replying."
+    case oversized = "Codex CLI returned too much data."
+    case incompatible = "Unexpected reply. Check the Codex CLI version."
+    case rejected = "Could not read usage. Check your ChatGPT sign-in and network."
+    case unavailable = "Codex reported no supported usage windows or reset count."
 
-    var errorDescription: String? {
-        switch self {
-        case .missingCLI:
-            return NSLocalizedString("Codex CLI not found. Check the installation or CODEX_USAGE_CLI.", comment: "")
-        case .launch:
-            return NSLocalizedString("Could not start Codex CLI.", comment: "")
-        case .timeout:
-            return NSLocalizedString("Codex CLI timed out. Try again.", comment: "")
-        case .disconnected:
-            return NSLocalizedString("Codex CLI disconnected before replying.", comment: "")
-        case .oversized:
-            return NSLocalizedString("Codex CLI returned too much data.", comment: "")
-        case .incompatible:
-            return NSLocalizedString("Unexpected reply. Check the Codex CLI version.", comment: "")
-        case .rejected:
-            return NSLocalizedString("Could not read usage. Check your ChatGPT sign-in and network.", comment: "")
-        case .unavailable:
-            return NSLocalizedString("Codex reported no supported usage windows or reset count.", comment: "")
-        }
-    }
+    var errorDescription: String? { NSLocalizedString(rawValue, comment: "") }
 }
 
 enum CodexClient {
@@ -47,17 +34,12 @@ enum CodexClient {
         }
     }
 
-    static func fetch() throws -> UsageSnapshot {
-        guard let path = executable() else { throw UsageFailure.missingCLI }
-        return try fetch(path: path)
-    }
-
     // Synchronous, called off the main actor. Tests supply an offline executable.
-    static func fetch(path: String, timeout: TimeInterval = 30,
+    static func fetch(path: String? = executable(), timeout: TimeInterval = 30,
                       environment: [String: String]? = nil) throws -> UsageSnapshot {
+        guard let path else { throw UsageFailure.missingCLI }
         let process = Process()
-        let input = Pipe()
-        let output = Pipe()
+        let input = Pipe(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = ["app-server", "--listen", "stdio://"]
         if let environment { process.environment = environment }
@@ -66,10 +48,9 @@ enum CodexClient {
         process.standardError = FileHandle.nullDevice
 
         // Suppress SIGPIPE only for this pipe if the subprocess exits mid-handshake.
-        let writer = input.fileHandleForWriting
-        let reader = output.fileHandleForReading
+        let writer = input.fileHandleForWriting, reader = output.fileHandleForReading
         guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { throw UsageFailure.launch }
-        let deadline = DispatchTime.now() + timeout
+        var replies = ReplyStream(descriptor: reader.fileDescriptor, deadline: .now() + timeout)
         do { try process.run() } catch { throw UsageFailure.launch }
         defer {
             try? writer.close()
@@ -81,59 +62,39 @@ enum CodexClient {
         }
 
         func send(_ message: [String: Any]) throws {
-            do {
-                var data = try JSONSerialization.data(withJSONObject: message)
-                data.append(10)
-                try writer.write(contentsOf: data)
-            } catch { throw UsageFailure.disconnected }
+            do { try writer.write(contentsOf: JSONSerialization.data(withJSONObject: message) + [10]) }
+            catch { throw UsageFailure.disconnected }
         }
 
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         let client = ["name": "codex_usage", "version": version]
         try send(["id": 1, "method": "initialize", "params": ["clientInfo": client]])
-        var stream = ReplyStream(descriptor: reader.fileDescriptor, deadline: deadline)
-        var initialized = false
-        while true {
-            switch try stream.next() {
-            case .initialized where !initialized:
-                initialized = true
-                try send(["method": "initialized"])
-                // Request the count without triggering the separate credit detail lookup.
-                try send(["id": 2, "method": "account/rateLimits/read",
-                          "params": ["excludeResetCreditDetails": true]])
-            case .usage(let response) where initialized:
-                let snapshot = response.snapshot()
-                guard snapshot.isValid() else { throw UsageFailure.unavailable }
-                return snapshot
-            case .failure(let id) where id == (initialized ? 2 : 1):
-                throw UsageFailure.rejected
-            default:
-                continue
-            }
-        }
+        _ = try replies.next(id: 1)
+        try send(["method": "initialized"])
+        // Request the count without triggering the separate credit detail lookup.
+        try send(["id": 2, "method": "account/rateLimits/read", "params": ["excludeResetCreditDetails": true]])
+        let snapshot = try replies.next(id: 2)?.snapshot()
+        guard let snapshot, snapshot.isValid() else { throw UsageFailure.unavailable }
+        return snapshot
     }
 }
 
-private enum Reply: Decodable {
-    case initialized, usage(UsageResponse), failure(Int), unrelated
-
-    private enum CodingKeys: String, CodingKey { case id, method, result, error }
+private struct Reply: Decodable {
+    private enum Key: CodingKey { case id, method, result, error }
+    var id: Int?
+    var result: Result<UsageResponse?, UsageFailure> = .success(nil)
 
     init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let fields = try decoder.container(keyedBy: Key.self)
         // Notifications and requests from the server may share our numeric IDs.
-        guard !fields.contains(.method), let id = try? fields.decode(Int.self, forKey: .id),
-              id == 1 || id == 2 else {
-            self = .unrelated
-            return
-        }
+        guard !fields.contains(.method) else { return }
+        id = try? fields.decode(Int.self, forKey: .id)
         if fields.contains(.error), try !fields.decodeNil(forKey: .error) {
-            self = .failure(id)
+            result = .failure(.rejected)
         } else if id == 1 {
-            _ = try fields.nestedContainer(keyedBy: CodingKeys.self, forKey: .result)
-            self = .initialized
-        } else {
-            self = .usage(try fields.decode(UsageResponse.self, forKey: .result))
+            _ = try fields.nestedContainer(keyedBy: Key.self, forKey: .result)
+        } else if id == 2 {
+            result = .success(try fields.decode(UsageResponse.self, forKey: .result))
         }
     }
 }
@@ -143,27 +104,25 @@ private enum Reply: Decodable {
 private struct ReplyStream {
     let descriptor: Int32
     let deadline: DispatchTime
-    private var buffer = Data()
-    private var remaining = 8 * 1024 * 1024
-    private var chunk = [UInt8](repeating: 0, count: 16 * 1024)
+    var buffer = Data()
+    var remaining = 8 * 1024 * 1024
+    var chunk = [UInt8](repeating: 0, count: 16 * 1024)
 
-    init(descriptor: Int32, deadline: DispatchTime) {
-        self.descriptor = descriptor
-        self.deadline = deadline
-    }
-
-    mutating func next() throws -> Reply {
+    mutating func next(id: Int) throws -> UsageResponse? {
         var scanned = 0
         while true {
             let now = DispatchTime.now()
             guard now < deadline else { throw UsageFailure.timeout }
-            if let end = buffer[(buffer.startIndex + scanned)...].firstIndex(of: 10) {
+            if let end = buffer.dropFirst(scanned).firstIndex(of: 10) {
                 let line = buffer.prefix(upTo: end)
                 buffer = buffer[(end + 1)...]
                 scanned = 0
                 if line.isEmpty || line.elementsEqual([13]) { continue }
-                do { return try JSONDecoder().decode(Reply.self, from: line) }
-                catch { throw UsageFailure.incompatible }
+                guard let reply = try? JSONDecoder().decode(Reply.self, from: line) else {
+                    throw UsageFailure.incompatible
+                }
+                if reply.id == id { return try reply.result.get() }
+                continue
             }
             scanned = buffer.count
 

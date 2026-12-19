@@ -26,39 +26,29 @@ final class SnapshotServer {
     }
 
     func start() {
-        queue.async { self.startOnQueue() }
-    }
-
-    private func startOnQueue() {
-        guard listener == nil, let endpoint = NWEndpoint.Port(rawValue: port) else { return }
-        let parameters = NWParameters.tcp
-        parameters.requiredInterfaceType = .loopback
-        parameters.requiredLocalEndpoint = .hostPort(host: Loopback.host, port: endpoint)
-        do {
-            let listener = try NWListener(using: parameters)
-            self.listener = listener
-            listener.stateUpdateHandler = { [weak self, weak listener] state in
-                guard let self, let listener, self.listener === listener else { return }
+        queue.async { [self] in
+            guard listener == nil, let endpoint = NWEndpoint.Port(rawValue: port) else { return }
+            let parameters = Loopback.parameters
+            parameters.requiredLocalEndpoint = .hostPort(host: Loopback.host, port: endpoint)
+            guard let current = try? NWListener(using: parameters) else { return reportFailure() }
+            listener = current
+            current.stateUpdateHandler = { [weak self, weak current] state in
+                guard let self, let current, self.listener === current else { return }
                 switch state {
                 case .ready: self.status?(nil)
                 case .failed(.posix(.EADDRINUSE)), .waiting(.posix(.EADDRINUSE)):
                     let format = NSLocalizedString("Cannot listen on port %d. Quit any other copy of CodexUsage and refresh.", comment: "")
                     self.reportFailure(String(format: format, Int32(self.port)))
-                case .failed:
-                    self.reportFailure()
+                case .failed: self.reportFailure()
                 default: break
                 }
             }
-            listener.newConnectionHandler = { [weak self, weak listener] connection in
-                guard let self, let listener, self.listener === listener else {
-                    connection.cancel()
-                    return
-                }
-                self.accept(connection)
+            current.newConnectionHandler = { [weak self, weak current] connection in
+                guard let self, let current, self.listener === current,
+                      self.connections.count < 8, let payload = self.payload else { return connection.cancel() }
+                self.send(payload, to: connection)
             }
-            listener.start(queue: queue)
-        } catch {
-            reportFailure()
+            current.start(queue: queue)
         }
     }
 
@@ -76,11 +66,7 @@ final class SnapshotServer {
         }
     }
 
-    private func accept(_ connection: NWConnection) {
-        guard connections.count < 8, let payload else {
-            connection.cancel()
-            return
-        }
+    private func send(_ payload: Data, to connection: NWConnection) {
         let id = UUID()
         connections[id] = connection
         connection.start(queue: queue)

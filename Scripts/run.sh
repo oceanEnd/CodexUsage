@@ -1,5 +1,4 @@
 #!/bin/bash
-set -euo pipefail
-cd "$(dirname "$0")/.."
+source "$(dirname "$0")/common.sh" || exit 1
 ./Scripts/build.sh -quiet
-open "$PWD/build/Build/Products/Release/CodexUsage.app"
+open "$app"

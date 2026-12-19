@@ -1,18 +1,12 @@
 #!/bin/bash
 # Explicit opt-in only. Build and verify before touching the installed copy.
-set -euo pipefail
-cd "$(dirname "$0")/.."
-name=CodexUsage
-identifier=com.yan.CodexUsage
-app="$PWD/build/Build/Products/Release/$name.app"
+source "$(dirname "$0")/common.sh" || exit 1
 dest="$HOME/Applications/$name.app"
-if pgrep -x "$name" >/dev/null; then
-    echo "Quit $name from the menu bar before installing." >&2
-    exit 1
-fi
-if [[ -L "$dest" ]] || { [[ -e "$dest" ]] && [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$dest/Contents/Info.plist" 2>/dev/null || true)" != "$identifier" ]]; }; then
-    echo "Refusing to replace an unknown application or symlink at $dest." >&2
-    exit 1
+pgrep -x "$name" >/dev/null && fail "Quit $name from the menu bar before installing."
+plist="$dest/Contents/Info.plist"
+if [[ -L "$dest" || ( -e "$dest" &&
+    "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$plist" 2>/dev/null)" != "$identifier" ) ]]; then
+    fail "Refusing to replace an unknown application or symlink at $dest."
 fi
 ./Scripts/build.sh -quiet
 mkdir -p "$HOME/Applications"
