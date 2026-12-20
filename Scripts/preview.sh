@@ -8,7 +8,7 @@ binary="$bundle/MacOS/Render"
 mkdir -p "$bundle/MacOS" "$bundle/Resources" build/preview/cache docs/images
 cp -R Shared/*.lproj "$bundle/Resources/"
 xcrun swiftc -module-cache-path build/preview/cache \
-    Shared/Usage.swift Shared/UsageView.swift Tests/Visual/main.swift -o "$binary"
+    Shared/Usage.swift Shared/UsageView.swift Shared/SingleQuotaView.swift Tests/Visual/main.swift -o "$binary"
 
 # Isolate the Chinese render so only its composite image reaches docs/images.
 (

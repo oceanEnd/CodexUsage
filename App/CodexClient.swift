@@ -73,16 +73,31 @@ enum CodexClient {
         try send(["method": "initialized"])
         // Request the count without triggering the separate credit detail lookup.
         try send(["id": 2, "method": "account/rateLimits/read", "params": ["excludeResetCreditDetails": true]])
-        let snapshot = try replies.next(id: 2)?.snapshot()
-        guard let snapshot, snapshot.isValid() else { throw UsageFailure.unavailable }
+        guard var snapshot = try replies.next(id: 2).usage?.snapshot() else {
+            throw UsageFailure.unavailable
+        }
+        // A signed-in account can have a plan but no current window. Try a
+        // read-only lookup before rejecting an empty result, within the original budget.
+        if snapshot.plan == nil {
+            replies.deadline = min(replies.deadline, .now() + 2)
+            do {
+                try send(["id": 3, "method": "account/read", "params": ["refreshToken": false]])
+                snapshot.plan = try replies.next(id: 3).plan
+            } catch {
+                // A rejected or unsupported account read must not discard valid usage.
+            }
+        }
+        guard snapshot.isValid() else { throw UsageFailure.unavailable }
         return snapshot
     }
 }
 
 private struct Reply: Decodable {
-    private enum Key: CodingKey { case id, method, result, error }
+    private enum Key: CodingKey { case id, method, result, error, account, type, planType }
     var id: Int?
-    var result: Result<UsageResponse?, UsageFailure> = .success(nil)
+    var rejected = false
+    var usage: UsageResponse?
+    var plan: UsagePlan?
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: Key.self)
@@ -90,11 +105,16 @@ private struct Reply: Decodable {
         guard !fields.contains(.method) else { return }
         id = try? fields.decode(Int.self, forKey: .id)
         if fields.contains(.error), try !fields.decodeNil(forKey: .error) {
-            result = .failure(.rejected)
+            rejected = true
         } else if id == 1 {
             _ = try fields.nestedContainer(keyedBy: Key.self, forKey: .result)
         } else if id == 2 {
-            result = .success(try fields.decode(UsageResponse.self, forKey: .result))
+            usage = try fields.decode(UsageResponse.self, forKey: .result)
+        } else if id == 3,
+                  let result = try? fields.nestedContainer(keyedBy: Key.self, forKey: .result),
+                  let account = try? result.nestedContainer(keyedBy: Key.self, forKey: .account),
+                  (try? account.decode(String.self, forKey: .type)) == "chatgpt" {
+            plan = UsagePlan(reported: try? account.decode(String.self, forKey: .planType))
         }
     }
 }
@@ -103,12 +123,12 @@ private struct Reply: Decodable {
 // Killing a child alone cannot unblock a read when a descendant holds stdout.
 private struct ReplyStream {
     let descriptor: Int32
-    let deadline: DispatchTime
+    var deadline: DispatchTime
     var buffer = Data()
     var remaining = 8 * 1024 * 1024
     var chunk = [UInt8](repeating: 0, count: 16 * 1024)
 
-    mutating func next(id: Int) throws -> UsageResponse? {
+    mutating func next(id: Int) throws -> Reply {
         var scanned = 0
         while true {
             let now = DispatchTime.now()
@@ -121,8 +141,9 @@ private struct ReplyStream {
                 guard let reply = try? JSONDecoder().decode(Reply.self, from: line) else {
                     throw UsageFailure.incompatible
                 }
-                if reply.id == id { return try reply.result.get() }
-                continue
+                guard reply.id == id else { continue }
+                if reply.rejected { throw UsageFailure.rejected }
+                return reply
             }
             scanned = buffer.count
 

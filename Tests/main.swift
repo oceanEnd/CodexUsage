@@ -13,6 +13,7 @@ func decode(_ json: String) throws -> UsageSnapshot {
 
 func testUsage(_ swapped: UsageSnapshot) throws {
     precondition(swapped.short?.remaining == 72 && swapped.weekly?.remaining == 45)
+    precondition(swapped.windows.map(\.remaining) == [72, 45])
     precondition(swapped.resets == 3 && swapped.updatedAt == reference)
     precondition(swapped.short?.resetDate?.timeIntervalSince1970 == 1_789_834_038)
     precondition(swapped.weekly?.resetDate == nil)
@@ -45,6 +46,40 @@ func testUsage(_ swapped: UsageSnapshot) throws {
     }
     precondition(UsageWindow(resetsAt: 1_789_834_038_000).resetDate == nil)
     print("PASS  Usage windows, product selection, reset counts and unknown data")
+}
+
+func testPlans() throws {
+    // The same one-window result should render on any plan, even a future tier.
+    let tiers: [(String, UsagePlan?)] = [
+        ("free", .free), ("go", .go), ("plus", .plus), ("pro", .pro), ("promax", .pro),
+        ("prolite", .pro), ("team", .team), ("business", .business), ("edu", .edu),
+        ("enterprise", .enterprise), ("unknown", nil), ("private-fixture-plan", nil)
+    ]
+    let week = #"{"usedPercent":40,"windowDurationMins":10080}"#
+    for (raw, plan) in tiers {
+        let single = try decode(#"{"rateLimits":{"planType":"\#(raw)","primary":\#(week)}}"#)
+        precondition(single.plan == plan && single.isValid(now: reference), raw)
+        precondition(single.windows.count == 1 && single.weekly?.remaining == 60 && single.short == nil)
+        let encoded = String(decoding: try JSONEncoder().encode(single), as: UTF8.self)
+        precondition(!encoded.contains("private-fixture") && !encoded.contains("promax") && !encoded.contains("prolite"))
+    }
+
+    let dual = try decode("""
+    {"rateLimits":{"planType":"go"},"rateLimitsByLimitId":{"codex":{
+      "planType":"plus","primary":\(week),"secondary":{"usedPercent":10,"windowDurationMins":300}
+    }}}
+    """)
+    precondition(dual.plan == .plus && dual.windows.map(\.remaining) == [90, 60])
+    let thirtyDays = try decode(#"{"rateLimits":{"secondary":{"usedPercent":100,"windowDurationMins":43200}}}"#)
+    precondition(thirtyDays.isValid(now: reference) && thirtyDays.windows.map(\.windowDurationMins) == [43_200])
+    precondition(thirtyDays.windows.first?.remaining == 0 && thirtyDays.short == nil && thirtyDays.weekly == nil)
+    let unspecified = try decode(#"{"rateLimits":{"primary":{"usedPercent":0},"secondary":\#(week)}}"#)
+    precondition(unspecified.windows.map(\.windowDurationMins) == [10_080, nil])
+    let duplicate = try decode(#"{"rateLimits":{"primary":\#(week),"secondary":\#(week)}}"#)
+    precondition(duplicate.windows.count == 1)
+    let planOnly = try decode(#"{"rateLimits":{"planType":"free","primary":null,"secondary":null}}"#)
+    precondition(planOnly.isValid(now: reference) && planOnly.plan == .free && planOnly.windows.isEmpty)
+    print("PASS  Plan families, weekly, dual, 30-day, unknown, duplicate and absent windows")
 }
 
 func testDates(_ snapshot: UsageSnapshot) {
@@ -81,6 +116,11 @@ func testCacheAndDiscovery(_ snapshot: UsageSnapshot) throws {
         try corrupt.write(to: cache)
         precondition(SnapshotCache.read(from: cache) == nil)
     }
+    // A pre-upgrade cache has neither plan nor extra fields.
+    let legacy = #"{"updatedAt":700000000,"weekly":{"usedPercent":15,"windowDurationMins":10080}}"#
+    try Data(legacy.utf8).write(to: cache)
+    let restored = SnapshotCache.read(from: cache)
+    precondition(restored?.plan == nil && restored?.windows.map(\.remaining) == [85])
 
     let cli = directory.appendingPathComponent("codex")
     let env = ["PATH": ".::\(directory.path)"]
@@ -98,7 +138,8 @@ func testCacheAndDiscovery(_ snapshot: UsageSnapshot) throws {
 func testProcess() throws {
     let binary = URL(fileURLWithPath: CommandLine.arguments[0]).path
     let scenarios: [(String, UsageFailure?)] = [
-        ("missing-executable", .launch), ("success", nil),
+        ("missing-executable", .launch), ("success", nil), ("direct", nil), ("account", nil),
+        ("api-key", nil), ("no-windows", nil), ("account-error", nil), ("account-timeout", nil),
         ("initialize-error", .rejected), ("read-error", .rejected),
         ("malformed", .incompatible), ("invalid", .incompatible), ("empty", .unavailable),
         ("early-exit", .disconnected), ("broken-pipe", .disconnected), ("oversized", .oversized),
@@ -107,10 +148,22 @@ func testProcess() throws {
     for (scenario, expected) in scenarios {
         let path = scenario == "missing-executable" ? binary + "/does-not-exist" : binary
         do {
+            let started = DispatchTime.now()
             let snapshot = try CodexClient.fetch(path: path, timeout: expected == .timeout ? 0.3 : 5,
                                                  environment: ["FIXTURE": scenario])
             precondition(expected == nil, "Unexpected success in \(scenario)")
+            if scenario == "no-windows" {
+                precondition(snapshot.plan == .free && snapshot.windows.isEmpty)
+                continue
+            }
             precondition(snapshot.short?.remaining == 72 && snapshot.weekly?.remaining == 45 && snapshot.resets == 3)
+            let expectedPlans: [String: UsagePlan] = ["account": .pro, "direct": .plus]
+            precondition(snapshot.plan == expectedPlans[scenario], scenario)
+            let encoded = String(decoding: try JSONEncoder().encode(snapshot), as: UTF8.self)
+            precondition(!encoded.contains("private-fixture") && !encoded.contains("promax"))
+            if scenario == "account-timeout" {
+                precondition(DispatchTime.now() < started + .seconds(4), "Optional plan lookup held up usage")
+            }
         } catch let error as UsageFailure {
             precondition(error == expected, "Unexpected error in \(scenario): \(error)")
             precondition(!error.localizedDescription.contains("private-fixture"))
@@ -121,6 +174,7 @@ func testProcess() throws {
 
 let fixture = try decode(MockServer.usage)
 try testUsage(fixture)
+try testPlans()
 testDates(fixture)
 try testCacheAndDiscovery(fixture)
 try testProcess()

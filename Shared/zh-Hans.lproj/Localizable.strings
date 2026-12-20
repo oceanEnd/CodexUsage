@@ -41,3 +41,18 @@
 "Unexpected reply. Check the Codex CLI version." = "响应格式不兼容，请检查 Codex CLI 版本。";
 "Could not read usage. Check your ChatGPT sign-in and network." = "无法读取额度，请检查 ChatGPT 登录状态和网络。";
 "Codex reported no supported usage windows or reset count." = "Codex 未提供支持的额度窗口或重置次数。";
+
+/* Plans and quota periods */
+"Plan: %@" = "套餐 · %@";
+"5h" = "5 小时";
+"Weekly" = "每周";
+"Daily" = "每日";
+"%lld days" = "%lld 天";
+"%lldh" = "%lld 小时";
+"%lld min" = "%lld 分钟";
+"Quota" = "额度";
+"No quota reported" = "暂未返回额度";
+"Next reset" = "下次重置";
+"USAGE WINDOWS" = "用量概览";
+"Weekly quota" = "周额度";
+"5-hour quota" = "5 小时额度";

@@ -1,16 +1,17 @@
 # Codex Usage
 
-在 Mac 菜单栏和桌面查看 Codex 还剩多少额度、什么时候重置。
+在 Mac 菜单栏和桌面小组件查看 ChatGPT 套餐、Codex 剩余额度和重置时间。
 
 [English](README.md) · macOS 14 及以上 · SwiftUI 与 WidgetKit · [MIT 许可](LICENSE)
 
-![Codex Usage 中号和小号桌面组件，五小时额度剩余 76%，每周额度剩余 38%](docs/images/preview.zh-CN.png)
+![中号 Pro 小组件显示周额度剩余 68%，小号 Plus 小组件显示五小时额度剩余 76%、周额度剩余 38%](docs/images/preview.zh-CN.png)
 
-*用真实小组件视图渲染的示例数据。上午 9 点 41 分，五小时额度还剩 76%，将在 11 点 41 分重置。周额度还剩 38%，将在 5 月 5 日重置。*
+*图中使用示例数据。左侧 Pro 圆环显示的周额度将在 5 月 5 日重置。右侧 Plus 的两项额度分别在 11 点 41 分和 5 月 5 日重置。*
 
 ## 怎样看额度
 
-- **五小时与每周额度** 各用一条进度条显示**剩余百分比**。重置时间按本机时区显示，CLI 未返回的字段显示「—」。
+- **套餐**　支持识别 Free、Go、Plus、Pro、Team、Business、Enterprise 和 Edu。各档 Pro 统一显示为 Pro。[额度规则](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-shared-usage-limits)可能因账户而异。
+- **剩余额度**　只有一个周期时用圆环显示剩余百分比，有两个周期时分别显示进度条。周期按 CLI 返回的实际时长标注，例如 30 天。若缺少时长，仍显示百分比，不推测周期。重置时间按本机时区显示。
 - **可用重置次数** 显示在右下角的星光标记旁。点击组件会打开主面板并查询最新数据，不会消耗重置次数。
 - **更新状态** 会区分已同步、缓存和待更新。主应用约每分钟查询一次，Mac 唤醒时也会刷新。超过 15 分钟的数据会提示待更新。桌面组件的实际刷新时间由 WidgetKit 决定。
 
@@ -31,11 +32,11 @@ brew install xcodegen
 
 ## 数据来源与隐私
 
-[客户端](App/CodexClient.swift)通过标准输入输出连接 `codex app-server`。CLI 负责认证，并可能访问 OpenAI 服务。完成初始化后，应用只查询额度，同时要求省略每次重置的明细。
+[客户端](App/CodexClient.swift)通过标准输入输出连接 [Codex App Server](https://learn.chatgpt.com/docs/app-server)。CLI 负责认证，并可能访问 OpenAI 服务。应用通过 `account/rateLimits/read` 查询额度，同时要求省略每次重置的明细。
 
-[解析逻辑](Shared/Usage.swift)优先选取 Codex 的额度，按窗口持续时间识别五小时和每周额度，字段顺序交换也能识别。响应不受支持或请求超时时，面板会保留上一次成功的读数并提示错误。
+[解析逻辑](Shared/Usage.swift)从 Codex 额度数据中读取套餐 `planType` 和周期时长 `windowDurationMins`。额度请求成功但没有返回可识别的套餐时，应用会额外调用 `account/read`，并设置 `refreshToken: false`。套餐查询失败不影响额度显示。若额度查询本身失败，面板会保留上一次成功的读数并提示错误。
 
-主应用和小组件分别缓存显示所需的快照。沙盒内的小组件通过 `127.0.0.1:51879` 的 TCP 回环连接读取数据。服务端不接受命令，传输内容限于额度窗口、重置时间、可用次数、更新时间及格式版本。回环连接没有进程身份认证，其他本机进程可能读取这些数值或占用端口。应用不保存凭据、账户 ID 或 CLI 原始响应。
+主应用和小组件分别缓存快照，包含已识别的套餐名称、各周期额度、重置时间、可用重置次数、更新时间和格式版本。小组件通过 `127.0.0.1:51879` 的 TCP 回环连接读取快照。服务端不接受命令，也不验证进程身份，其他本机进程可能读取快照或占用端口。Codex Usage 不保存凭据、账户 ID、邮箱地址、点数余额或 CLI 原始响应。
 
 ## 常见问题
 

@@ -69,6 +69,24 @@ enum MockServer {
         FileHandle.standardError.write(Data("private-fixture-log".utf8))
         switch scenario {
         case "success": send(#"{"id":2,"result":\#(usage)}"#)
+        case "direct":
+            let plus = usage.replacingOccurrences(of: #""limitId":"codex""#, with: #""limitId":"codex","planType":"plus""#)
+            send(#"{"id":2,"result":\#(plus)}"#)
+            // A direct plan should not be overwritten by an unnecessary account read.
+            if readLine() != nil { send(#"{"id":3,"result":{"account":{"type":"chatgpt","planType":"free"}}}"#) }
+        case "account", "account-error", "account-timeout", "api-key", "no-windows":
+            let rates = scenario == "no-windows" ? #"{"rateLimits":{}}"# : usage
+            send(#"{"id":2,"result":\#(rates)}"#)
+            let request = receive("account/read", id: 3)
+            guard request.count == 1, request["refreshToken"] as? Bool == false else { exit(2) }
+            if scenario == "account-timeout" { return Thread.sleep(forTimeInterval: 6) }
+            if scenario == "account-error" { return send(#"{"id":3,"error":{"code":-32601}}"#) }
+            if scenario == "no-windows" {
+                return send(#"{"id":3,"result":{"account":{"type":"chatgpt","planType":"free"}}}"#)
+            }
+            let type = scenario == "api-key" ? "apikey" : "chatgpt"
+            let account = #"{"type":"\#(type)","planType":"promax","email":"private-fixture-email"}"#
+            send(#"{"id":3,"result":{"account":\#(account)}}"#)
         case "read-error": send(#"{"id":2,"error":{"code":-1,"message":"private-fixture-error"}}"#)
         case "empty": send(#"{"id":2,"result":{"rateLimits":{}}}"#)
         case "invalid": send(#"{"id":2,"result":{"rateLimits":{"primary":false}}}"#)

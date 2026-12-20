@@ -1,16 +1,17 @@
 # Codex Usage
 
-Check how much Codex usage you have left and when each limit resets, without opening a terminal.
+See your ChatGPT plan, remaining Codex usage and reset times in the Mac menu bar and desktop widgets.
 
 [简体中文](README.zh-CN.md) · macOS 14+ · SwiftUI & WidgetKit · [MIT](LICENSE)
 
-![Medium and small desktop widgets showing 76% remaining in the five-hour window and 38% in the weekly window](docs/images/preview.png)
+![A medium Pro widget with 68% left for the week and a small Plus widget with 76% left for five hours and 38% for the week](docs/images/preview.png)
 
-*Sample data rendered by the real widget views. At 09:41 the five-hour window has 76% left and resets at 11:41. The weekly window resets on May 5.*
+*Both widgets use sample data. The Pro ring on the left resets on May 5. The Plus bars on the right reset at 11:41 and on May 5.*
 
 ## What you see
 
-- **Two independent windows.** The bars show the percentage **remaining** in the 5-hour and weekly windows. Reset times use your local time zone. A dash means the CLI omitted a value.
+- **Plan.** Codex Usage recognizes Free, Go, Plus, Pro, Team, Business, Enterprise and Edu. All Pro tiers appear as Pro. [Usage limits](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-shared-usage-limits) can vary by account.
+- **Remaining usage.** One reported window gets a ring. Two get separate bars. The labels follow the durations the CLI reports, including periods such as 30 days. If a duration is missing, the widget shows the percentage without guessing the period. Reset times use your local time zone.
 - **Available resets.** The sparkles badge shows the count reported by Codex. Clicking the widget opens the dashboard and refreshes the numbers. It never spends a reset.
 - **Freshness.** The menu bar app checks about once a minute and on wake. The widget labels cached data and flags live snapshots over 15 minutes old. WidgetKit controls the actual refresh schedule.
 
@@ -31,11 +32,11 @@ To keep the app outside the build directory, quit it and run `./Scripts/install.
 
 ## Where the numbers come from
 
-The [client](App/CodexClient.swift) starts `codex app-server` over standard input and output. The CLI handles authentication and may contact OpenAI. After initialization, the app asks only for rate limits, requesting that individual reset-credit details be omitted.
+The [client](App/CodexClient.swift) talks to [Codex App Server](https://learn.chatgpt.com/docs/app-server) over standard input and output. The CLI handles authentication and may contact OpenAI. The app requests `account/rateLimits/read` without individual reset-credit details.
 
-The [decoder](Shared/Usage.swift) selects the Codex bucket and identifies windows by duration, even if their order changes. An unsupported response or a timeout leaves the last successful dashboard reading visible with an error.
+The [decoder](Shared/Usage.swift) reads `planType` and `windowDurationMins` from the Codex limits. If a valid usage response lacks a recognized plan, the app tries `account/read` with `refreshToken: false`. A failed plan lookup leaves the usage figures intact. If the usage query itself fails, the dashboard keeps the last successful reading and shows an error.
 
-The host and widget store separate display snapshots. The sandboxed widget reads the host over TCP at `127.0.0.1:51879`. The bridge accepts no commands and carries only window values, reset times, a reset count, timestamp and format version. It has no peer authentication. Other local processes could read those numbers or occupy the port. The app does not store credentials, account IDs or raw CLI responses.
+The app and widget each cache a snapshot containing the recognized plan name, usage windows, reset times, reset count, timestamp and format version. The widget reads this snapshot over TCP at `127.0.0.1:51879`. The bridge accepts no commands and has no peer authentication. Other local processes could read the snapshot or occupy the port. Codex Usage does not store credentials, account IDs, email addresses, credit balances or raw CLI responses.
 
 ## Troubleshooting
 

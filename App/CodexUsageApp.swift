@@ -79,6 +79,7 @@ import Combine
             }
             Button(model.loading ? "Syncing…" : "Refresh Now", action: model.refresh)
                 .disabled(model.loading)
+            if let plan = model.snapshot?.plan { Text("Plan: \(plan.displayName)") }
             Text("Syncs every minute")
             if let error = model.error { Text(error) }
             Divider()

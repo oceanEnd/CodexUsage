@@ -6,13 +6,26 @@ private let fixture = UsageSnapshot(
     updatedAt: Date(timeIntervalSince1970: 1_700_000_000),
     short: UsageWindow(usedPercent: 23, windowDurationMins: 300, resetsAt: 1_800_000_000),
     weekly: UsageWindow(usedPercent: 47, windowDurationMins: 10_080, resetsAt: 1_800_001_000),
-    resets: 3
+    resets: 3, plan: .plus
 )
 
 private func checkSchema() throws {
     let encoded = Loopback.encode(fixture)!
     precondition(Loopback.decode(encoded)?.short?.remaining == 77)
     precondition(Loopback.decode(Data("garbage".utf8)) == nil)
+    let legacy = #"{"version":1,"snapshot":{"updatedAt":700000000,"weekly":{"usedPercent":90,"windowDurationMins":10080}}}"#
+    let restored = Loopback.decode(Data(legacy.utf8))
+    precondition(restored?.plan == nil && restored?.windows.map(\.remaining) == [10])
+    let monthly = UsageWindow(usedPercent: 69, windowDurationMins: 43_200)
+    let other = UsageSnapshot(updatedAt: fixture.updatedAt, plan: .enterprise, extra: [monthly])
+    let decoded = Loopback.encode(other).flatMap(Loopback.decode)
+    precondition(decoded?.plan == .enterprise && decoded?.windows.map(\.windowDurationMins) == [43_200])
+    var oversized = fixture
+    oversized.extra = [monthly]
+    precondition(Loopback.encode(oversized) == nil, "Only two windows fit the response schema")
+    var malformed = other
+    malformed.extra = [UsageWindow(usedPercent: 50, windowDurationMins: -1)]
+    precondition(Loopback.encode(malformed) == nil)
     var invalid = fixture
     invalid.short?.windowDurationMins = 60
     for payload in [Loopback.Payload(version: 999, snapshot: fixture), .init(snapshot: invalid)] {
@@ -60,7 +73,11 @@ private func checkServer() {
     precondition(start(conflict, expectConflict: true) == nil, "Unexpected port after conflict")
     checkFetch(port, "Unexpected concurrent read", count: 4) { snapshot in
         snapshot?.short?.remaining == 77 && snapshot?.weekly?.remaining == 53 &&
-            snapshot?.short?.resetsAt == 1_800_000_000 && snapshot?.resets == 3
+            snapshot?.short?.resetsAt == 1_800_000_000 && snapshot?.resets == 3 && snapshot?.plan == .plus
+    }
+    server.update(UsageSnapshot(updatedAt: fixture.updatedAt, weekly: fixture.weekly, plan: .pro))
+    checkFetch(port, "Plan switch left a phantom five-hour window") {
+        $0?.plan == .pro && $0?.windows.map(\.remaining) == [53] && $0?.short == nil
     }
     for resets in [0, -1] {
         var replacement = fixture

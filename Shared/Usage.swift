@@ -1,5 +1,23 @@
 import Foundation
 
+// Only these display names can cross the app/widget bridge. Never persist a raw plan code.
+enum UsagePlan: String, Codable {
+    case free, go, plus, pro, team, business, enterprise, edu
+
+    var displayName: String { rawValue.capitalized }
+
+    init?(reported code: String?) {
+        guard let code = code?.lowercased() else { return nil }
+        switch code {
+        case "prolite", "promax": self = .pro
+        case "self_serve_business_prolite", "self_serve_business_usage_based": self = .business
+        case "ent26", "enterprise_cbp_automation", "enterprise_cbp_usage_based": self = .enterprise
+        case "edu_plus", "edu_pro": self = .edu
+        default: self.init(rawValue: code)
+        }
+    }
+}
+
 struct UsageWindow: Codable {
     static let shortMinutes = 5 * 60, weeklyMinutes = 7 * 24 * 60
     var usedPercent: Double?
@@ -17,30 +35,47 @@ struct UsageWindow: Codable {
         return Date(timeIntervalSince1970: resetsAt)
     }
 
-    fileprivate func isValid(minutes: Int) -> Bool {
-        windowDurationMins == minutes && usedPercent?.isFinite != false &&
+    fileprivate var isValid: Bool {
+        (windowDurationMins ?? 1) > 0 && usedPercent?.isFinite != false &&
             (resetsAt == nil || resetDate != nil)
     }
 }
 
-// Only these display fields are encoded for disk and the widget, never account or plan details.
+// Keep the original v1 slots so a widget can still read its cache after an upgrade.
 struct UsageSnapshot: Codable {
     var updatedAt: Date
     var short, weekly: UsageWindow?
     var resets: Int?
+    var plan: UsagePlan? = nil
+    var extra: [UsageWindow]? = nil
+
+    private var readings: [UsageWindow] { [short, weekly].compactMap { $0 } + (extra ?? []) }
+
+    // The API returns at most two windows. Put a quota without a known duration last.
+    var windows: [UsageWindow] {
+        var seen = Set<Int?>()
+        let unique = readings.filter {
+            $0.isValid && $0.remaining != nil && seen.insert($0.windowDurationMins).inserted
+        }
+        return Array(unique.sorted { lhs, rhs in
+            guard let minutes = lhs.windowDurationMins else { return false }
+            return rhs.windowDurationMins.map { minutes < $0 } ?? true
+        }.prefix(2))
+    }
 
     func isValid(now: Date = Date()) -> Bool {
-        // A response without any usable value must not replace the last good snapshot.
-        updatedAt.timeIntervalSince1970 > 0 && updatedAt <= now.addingTimeInterval(60) &&
-            short?.isValid(minutes: UsageWindow.shortMinutes) != false &&
-            weekly?.isValid(minutes: UsageWindow.weeklyMinutes) != false &&
-            (resets ?? 0) >= 0 && (short?.remaining != nil || weekly?.remaining != nil || resets != nil)
+        let values = readings
+        guard updatedAt.timeIntervalSince1970 > 0, updatedAt <= now.addingTimeInterval(60),
+              (resets ?? 0) >= 0, values.count <= 2, values.allSatisfy(\.isValid) else { return false }
+        if let short, short.windowDurationMins != UsageWindow.shortMinutes { return false }
+        if let weekly, weekly.windowDurationMins != UsageWindow.weeklyMinutes { return false }
+        return plan != nil || resets != nil || values.contains { $0.remaining != nil }
     }
 }
 
 struct UsageResponse: Decodable {
     private struct Bucket: Decodable {
-        let limitId: String?
+        let limitId, planType: String?
         let primary, secondary: UsageWindow?
     }
 
@@ -53,6 +88,7 @@ struct UsageResponse: Decodable {
 
     private let windows: [UsageWindow]
     private let resets: Int?
+    private let plan: UsagePlan?
 
     init(from decoder: Decoder) throws {
         let root = try decoder.container(keyedBy: Key.self)
@@ -67,15 +103,21 @@ struct UsageResponse: Decodable {
         let bucket = try products?.allKeys.isEmpty == false
             ? products?.decodeIfPresent(Bucket.self, forKey: .codex)
             : root.decodeIfPresent(Bucket.self, forKey: .rateLimits)
-        windows = (bucket?.limitId ?? "codex") == "codex"
-            ? [bucket?.primary, bucket?.secondary].compactMap { $0 } : []
+        let codex = (bucket?.limitId ?? "codex") == "codex" ? bucket : nil
+        plan = UsagePlan(reported: codex?.planType)
+        windows = [codex?.primary, codex?.secondary].compactMap { $0 }.filter { $0.remaining != nil }
     }
 
     func snapshot(now: Date = Date()) -> UsageSnapshot {
-        UsageSnapshot(updatedAt: now,
-                      short: windows.first { $0.windowDurationMins == UsageWindow.shortMinutes },
-                      weekly: windows.first { $0.windowDurationMins == UsageWindow.weeklyMinutes },
-                      resets: resets)
+        var result = UsageSnapshot(updatedAt: now, resets: resets, plan: plan)
+        for window in windows {
+            switch window.windowDurationMins {
+            case UsageWindow.shortMinutes: result.short = result.short ?? window
+            case UsageWindow.weeklyMinutes: result.weekly = result.weekly ?? window
+            default: result.extra = (result.extra ?? []) + [window]
+            }
+        }
+        return result
     }
 }
 

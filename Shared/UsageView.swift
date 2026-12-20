@@ -6,6 +6,7 @@ enum UsageStyle {
     static let ink = Color(red: 0.12, green: 0.22, blue: 0.22)
     static let muted = Color(red: 0.40, green: 0.49, blue: 0.49)
     static let green = Color(red: 0.05, green: 0.58, blue: 0.38)
+    static let deepGreen = Color(red: 0.03, green: 0.42, blue: 0.33)
     static let background = Color(red: 0.94, green: 0.97, blue: 0.96)
 }
 
@@ -18,13 +19,29 @@ private struct UsageDetails {
     var syncedAt: String? { snapshot.map { UsageDate.reset($0.updatedAt, now: now) } }
 
     @ViewBuilder var cards: some View {
-        card("5h", icon: "clock", window: snapshot?.short)
-        card("Week", icon: "calendar", window: snapshot?.weekly)
+        let windows = snapshot?.windows ?? []
+        if windows.count == 2 {
+            let layout = compact || expanded ? AnyLayout(VStackLayout(spacing: compact ? 5 : 16))
+                                             : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                card(windows[0])
+                card(windows[1])
+            }
+        } else if let window = windows.first {
+            SingleQuotaView(window: window, now: now, compact: compact, expanded: expanded)
+        } else {
+            VStack(spacing: 8) {
+                Image(systemName: "gauge.with.dots.needle.0percent").font(.title)
+                Text(snapshot == nil ? "Open the app to sync" : "No quota reported")
+                    .font(.caption).multilineTextAlignment(.center)
+            }.foregroundStyle(UsageStyle.muted).frame(maxWidth: .infinity, minHeight: expanded ? 160 : 64)
+        }
     }
 
-    private func card(_ title: String, icon: String, window: UsageWindow?) -> some View {
-        let remaining = window?.remaining.map { "\($0)%" }
-        let reset = window?.resetDate.map { UsageDate.reset($0, now: now) }
+    private func card(_ window: UsageWindow) -> some View {
+        let icon = (window.windowDurationMins ?? 0) >= 1440 ? "calendar" : "clock"
+        let remaining = window.remaining.map { "\($0)%" }
+        let reset = window.resetDate.map { UsageDate.reset($0, now: now) }
         let shape = RoundedRectangle(cornerRadius: expanded ? 20 : 13)
         let gradient = [UsageStyle.green, Color(red: 0.28, green: 0.83, blue: 0.57)]
         return VStack(alignment: .leading, spacing: compact ? 2 : (expanded ? 10 : 6)) {
@@ -35,7 +52,7 @@ private struct UsageDetails {
                         .background(UsageStyle.green.opacity(0.10), in: RoundedRectangle(cornerRadius: 15))
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: expanded ? 27 : (compact ? 15 : 13), weight: .bold, design: .rounded))
+                    Text(window.period).lineLimit(1).minimumScaleFactor(0.7).font(.system(size: expanded ? 27 : (compact ? 15 : 13), weight: .bold, design: .rounded))
                     if expanded { Text("Remaining").font(.caption).foregroundStyle(UsageStyle.muted) }
                 }
                 Spacer(minLength: 2)
@@ -45,7 +62,7 @@ private struct UsageDetails {
             }
             GeometryReader { geometry in
                 Capsule().fill(.linearGradient(colors: gradient, startPoint: .leading, endPoint: .trailing))
-                    .frame(width: geometry.size.width * Double(window?.remaining ?? 0) / 100)
+                    .frame(width: geometry.size.width * Double(window.remaining ?? 0) / 100)
             }.background(UsageStyle.green.opacity(0.10), in: Capsule())
                 .frame(height: expanded ? 11 : (compact ? 3 : 7))
                 .accessibilityLabel("Remaining").accessibilityValue(remaining ?? String(localized: "No data"))
@@ -99,7 +116,10 @@ struct UsageDashboard: View {
                 Image(systemName: "terminal.fill").font(.system(size: 25)).foregroundStyle(UsageStyle.green)
                     .frame(width: 48, height: 48).background(.white, in: RoundedRectangle(cornerRadius: 16))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Codex").font(.system(size: 28, weight: .bold, design: .rounded))
+                    HStack(spacing: 8) {
+                        Text("Codex").font(.system(size: 28, weight: .bold, design: .rounded))
+                        PlanBadge(plan: snapshot?.plan)
+                    }
                     Text("USAGE WINDOWS").font(.system(size: 10, weight: .medium)).tracking(2).foregroundStyle(UsageStyle.muted)
                 }
                 Spacer()
@@ -142,15 +162,24 @@ struct UsageWidgetPanel: View {
         let large = large ?? (family == .systemLarge)
         let details = UsageDetails(snapshot: snapshot, now: now, compact: small, expanded: large)
         let sync = details.syncLabel(cached && snapshot != nil ? String(localized: "Cached") : nil)
-        VStack(alignment: .leading, spacing: small ? 5 : 8) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Image(systemName: "terminal.fill").foregroundStyle(UsageStyle.green)
-                Text("Codex")
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "terminal.fill").foregroundStyle(UsageStyle.green)
+                        Text("Codex")
+                        PlanBadge(plan: snapshot?.plan)
+                    }.fixedSize()
+                    HStack(spacing: 4) {
+                        Text("Codex")
+                        PlanBadge(plan: snapshot?.plan)
+                    }
+                }
                 Spacer(minLength: 0)
                 if !small { sync }
             }.font(.system(size: 14, weight: .bold, design: .rounded))
             Spacer(minLength: 0)
-            if small || large { details.cards } else { HStack(spacing: 8) { details.cards } }
+            details.cards
             Spacer(minLength: 0)
             HStack(spacing: 2) {
                 if small { sync } else {

@@ -41,3 +41,18 @@
 "Unexpected reply. Check the Codex CLI version." = "Unexpected reply. Check the Codex CLI version.";
 "Could not read usage. Check your ChatGPT sign-in and network." = "Could not read usage. Check your ChatGPT sign-in and network.";
 "Codex reported no supported usage windows or reset count." = "Codex reported no supported usage windows or reset count.";
+
+/* Plans and quota periods */
+"Plan: %@" = "Plan: %@";
+"5h" = "5h";
+"Weekly" = "Weekly";
+"Daily" = "Daily";
+"%lld days" = "%lld days";
+"%lldh" = "%lldh";
+"%lld min" = "%lld min";
+"Quota" = "Quota";
+"No quota reported" = "No quota reported";
+"Next reset" = "Next reset";
+"USAGE WINDOWS" = "USAGE WINDOWS";
+"Weekly quota" = "Weekly quota";
+"5-hour quota" = "5-hour quota";

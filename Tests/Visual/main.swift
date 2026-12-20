@@ -19,24 +19,31 @@ try MainActor.assumeIsolated {
         updatedAt: now,
         short: UsageWindow(usedPercent: 24, windowDurationMins: 300, resetsAt: now.timeIntervalSince1970 + 7_200),
         weekly: UsageWindow(usedPercent: 62, windowDurationMins: 10_080, resetsAt: now.timeIntervalSince1970 + 259_200),
-        resets: 3
+        resets: 3, plan: .plus
     )
-    func panel(small: Bool = false, large: Bool = false) -> some View {
-        UsageWidgetPanel(snapshot: fixture, small: small, large: large, now: now)
+    let single = UsageSnapshot(
+        updatedAt: now,
+        weekly: UsageWindow(usedPercent: 32, windowDurationMins: 10_080, resetsAt: now.timeIntervalSince1970 + 259_200),
+        resets: 3, plan: .pro
+    )
+    func panel(_ snapshot: UsageSnapshot, small: Bool = false, large: Bool = false) -> some View {
+        UsageWidgetPanel(snapshot: snapshot, small: small, large: large, now: now)
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
             .frame(width: small ? 164 : 344, height: large ? 360 : 164)
             .background(UsageStyle.background)
     }
 
-    try render(UsageDashboard(snapshot: fixture, now: now, refresh: {}), to: "build/preview-app.png")
-    try render(panel(small: true), to: "build/preview-small.png")
-    try render(panel(), to: "build/preview-medium.png")
-    try render(panel(large: true), to: "build/preview-large.png")
+    for (sample, prefix) in [(fixture, "preview"), (single, "preview-single")] {
+        try render(UsageDashboard(snapshot: sample, now: now, refresh: {}), to: "build/\(prefix)-app.png")
+        try render(panel(sample, small: true), to: "build/\(prefix)-small.png")
+        try render(panel(sample), to: "build/\(prefix)-medium.png")
+        try render(panel(sample, large: true), to: "build/\(prefix)-large.png")
+    }
 
     let preview = HStack(spacing: 24) {
         ForEach([false, true], id: \.self) { small in
-            panel(small: small)
+            panel(small ? fixture : single, small: small)
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .compositingGroup()
                 .shadow(color: .black.opacity(0.16), radius: 16, y: 10)
@@ -57,5 +64,5 @@ try MainActor.assumeIsolated {
                                startPoint: .topLeading, endPoint: .bottomTrailing))
     .clipped()
     try render(preview, to: "docs/images/preview.png")
-    print("Rendered docs/images/preview.png and four individual views in build/ using sample data.")
+    print("Rendered docs/images/preview.png and eight individual views in build/ using sample data.")
 }
