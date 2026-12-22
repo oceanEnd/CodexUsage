@@ -28,7 +28,9 @@ brew install xcodegen
 
 Wait for the first successful sync. Right-click the desktop, choose **Edit Widgets** and search for **Codex Usage**.
 
-To keep the app outside the build directory, quit it and run `./Scripts/install.sh`. This builds, replaces the previous CodexUsage bundle in `~/Applications` and opens it. Builds are signed locally, without a developer team. Set `DEVELOPER_DIR` for a nonstandard Xcode location.
+For a permanent copy, quit the app and run `./Scripts/install.sh`. The installer atomically replaces CodexUsage in `~/Applications`, keeping the path available during updates. It attempts to roll back if widget registration fails. Builds use ad hoc signing without a developer team. For a custom Xcode location, set `DEVELOPER_DIR` to its `Contents/Developer` directory.
+
+**Widget missing after a macOS update?** Leave any existing widget in place and run `./Scripts/repair-widget.sh` from the repository root. It checks the installed app first and builds a local copy if needed. It repairs missing registration, respects disabled widgets and leaves your desktop layout and login items alone. If the widget was already removed, add it again from **Edit Widgets** after repair.
 
 ## Where the numbers come from
 
@@ -46,8 +48,6 @@ The app and widget each cache a snapshot containing the recognized plan name, us
 ./Scripts/build.sh
 CODEX_USAGE_CLI="$(command -v codex)" build/Build/Products/Release/CodexUsage.app/Contents/MacOS/CodexUsage
 ```
-
-**Widget missing after an update**  Open the app once. If it still does not appear, run `./Scripts/repair-widget.sh` to re-register the extension, then add the widget again.
 
 **Sync error**  Check that the CLI is signed in and your account exposes supported usage windows. A network failure, a changed response or a CLI taking longer than 30 seconds can also interrupt a refresh.
 

@@ -28,7 +28,9 @@ brew install xcodegen
 
 等主应用首次同步成功，右键点按桌面，选择「编辑小组件」，搜索 **Codex Usage**。
 
-长期使用时，先退出应用，再执行 `./Scripts/install.sh`。脚本会构建并替换 `~/Applications` 中的 CodexUsage，随后启动。采用本机临时签名，无需开发者团队。自定义 Xcode 路径时，将 `DEVELOPER_DIR` 指向其 `Contents/Developer` 目录。
+长期使用时，先退出应用，再执行 `./Scripts/install.sh`。安装脚本在 `~/Applications` 中原子替换 CodexUsage，原路径在更新过程中保持可用。若小组件注册检查失败，脚本会尝试回滚。构建使用本机临时签名，无需开发者团队。自定义 Xcode 路径时，将 `DEVELOPER_DIR` 指向其 `Contents/Developer` 目录。
+
+**系统更新后找不到小组件？** 先保留桌面上的组件，在仓库根目录运行 `./Scripts/repair-widget.sh`。脚本优先检查已安装的应用，未安装时会构建本地版本。它会补回缺失的注册，保留手动禁用状态，不改动桌面布局，也不会添加登录项。如果桌面位置已经被移除，修复后在「编辑小组件」里重新添加。
 
 ## 数据来源与隐私
 
@@ -46,8 +48,6 @@ brew install xcodegen
 ./Scripts/build.sh
 CODEX_USAGE_CLI="$(command -v codex)" build/Build/Products/Release/CodexUsage.app/Contents/MacOS/CodexUsage
 ```
-
-**系统更新后找不到小组件**　先打开一次应用。如果仍找不到，运行 `./Scripts/repair-widget.sh` 重新注册扩展，再添加小组件。
 
 **同步异常**　检查 CLI 登录状态和账户是否提供支持的额度窗口。网络故障、响应格式变化或超过 30 秒的查询也会中断同步。
 

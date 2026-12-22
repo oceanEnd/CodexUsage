@@ -2,25 +2,50 @@
 # Explicit opt-in only. Build and verify before touching the installed copy.
 source "$(dirname "$0")/common.sh" || exit 1
 dest="$HOME/Applications/$name.app"
-pgrep -x "$name" >/dev/null && fail "Quit $name from the menu bar before installing."
-plist="$dest/Contents/Info.plist"
-if [[ -L "$dest" || ( -e "$dest" &&
-    "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$plist" 2>/dev/null)" != "$identifier" ) ]]; then
-    fail "Refusing to replace an unknown application or symlink at $dest."
-fi
+
+check_identity() {
+    local plist="$1/Contents/Info.plist"
+    [[ -d "$1" && ! -L "$1" &&
+       "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$plist" 2>/dev/null)" == "$identifier" ]] ||
+        fail "Refusing an unknown application or symlink at $1."
+}
+
+check_destination() {
+    if pgrep -x "$name" >/dev/null; then fail "Quit $name from the menu bar before installing."; fi
+    mode=create
+    if [[ -e "$dest" || -L "$dest" ]]; then
+        check_identity "$dest"
+        mode=swap
+    fi
+}
+
+check_destination
 ./Scripts/build.sh -quiet
 mkdir -p "$HOME/Applications"
 stage="$(mktemp -d "$HOME/Applications/.$name.XXXXXXXX")"
-ditto "$app" "$stage/$name.app"
-codesign --verify --deep --strict "$stage/$name.app"
+incoming="$stage/$name.app"
+trap 'rm -rf "$stage"' EXIT
+xcrun clang Scripts/rename-bundle.c -o "$stage/rename"
+ditto "$app" "$incoming"
+check_identity "$incoming"
+codesign --verify --deep --strict "$incoming"
+candidate="$(stat -f %i "$incoming")"
+check_destination
 
-# Replace the entire bundle, so an upgrade cannot retain removed resources.
-if [[ -d "$dest" ]]; then mv "$dest" "$stage/previous.app"; fi
-if ! mv "$stage/$name.app" "$dest"; then
-    if [[ -d "$stage/previous.app" ]]; then mv "$stage/previous.app" "$dest"; fi
-    exit 1
+# Keep the installed path present throughout an update. After a swap the
+# staging directory holds the old app, so preserve it on interruption.
+trap 'if [[ "$(stat -f %i "$incoming" 2>/dev/null)" == "$candidate" ]]; then rm -rf "$stage"; fi' EXIT
+"$stage/rename" "$mode" "$incoming" "$dest"
+if [[ "$mode" == swap ]]; then check_identity "$incoming"; fi
+if ! ./Scripts/repair-widget.sh --installed; then
+    [[ "$(stat -f %i "$dest")" == "$candidate" ]] || fail "Destination changed. Inspect $stage."
+    "$stage/rename" "$mode" "$dest" "$incoming" || fail "Rollback failed. Inspect $stage."
+    if [[ "$mode" == swap ]]; then
+        ./Scripts/repair-widget.sh --installed || fail "Restored $dest but could not register its widget."
+    fi
+    fail "Widget registration failed. Installation rolled back."
 fi
-if [[ -d "$stage/previous.app" ]]; then rm -rf "$stage/previous.app"; fi
-rmdir "$stage"
+trap - EXIT
+rm -rf "$stage"
 open "$dest"
 echo "Installed $dest"
