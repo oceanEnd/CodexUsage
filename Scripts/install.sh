@@ -20,7 +20,7 @@ check_destination() {
 }
 
 check_destination
-./Scripts/build.sh -quiet
+./Scripts/build.sh --staged -quiet
 mkdir -p "$HOME/Applications"
 stage="$(mktemp -d "$HOME/Applications/.$name.XXXXXXXX")"
 incoming="$stage/$name.app"

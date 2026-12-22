@@ -8,4 +8,4 @@ plutil -lint Shared/*.lproj/Localizable.strings
 ./Scripts/test-bridge.sh
 ./Scripts/test-widget.sh
 ./Scripts/test-install.sh
-./Scripts/build.sh -quiet
+./Scripts/build.sh --staged -quiet
