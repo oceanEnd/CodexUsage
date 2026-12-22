@@ -35,6 +35,9 @@ xcodebuild -project "$name.xcodeproj" -scheme "$name" \
     -derivedDataPath "$PWD/build" build "$@"
 
 [[ -s "$app/Contents/Resources/AppIcon.icns" ]] || fail "The app icon is missing."
+helper="$app/Contents/Helpers/${name}WidgetCheck"
+[[ -x "$helper" ]] || fail "The widget registration helper is missing."
+codesign --verify --strict -R="identifier \"$identifier.widget-check\"" "$helper"
 codesign --verify --strict "$widget"
 codesign --verify --deep --strict "$app"
 for bundle in "$app" "$widget"; do

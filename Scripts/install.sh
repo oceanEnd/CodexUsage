@@ -1,6 +1,7 @@
 #!/bin/bash
 # Explicit opt-in only. Build and verify before touching the installed copy.
 source "$(dirname "$0")/common.sh" || exit 1
+[[ $# == 0 || ( $# == 1 && $1 == --with-widget-login ) ]] || fail "Usage: $0 [--with-widget-login]" 2
 dest="$HOME/Applications/$name.app"
 
 check_identity() {
@@ -47,5 +48,6 @@ if ! ./Scripts/repair-widget.sh --installed; then
 fi
 trap - EXIT
 rm -rf "$stage"
-open "$dest"
 echo "Installed $dest"
+open "$dest"
+if [[ $# == 1 ]]; then ./Scripts/widget-login.sh enable; fi

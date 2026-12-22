@@ -24,7 +24,12 @@ version="$(cat "$HOME/Applications/WidgetFixture.app/version")"
 echo "$version" >> events
 [[ "$version" != broken ]]
 STUB
-chmod +x Scripts/{build,repair-widget}.sh
+cat > Scripts/widget-login.sh <<'STUB'
+#!/bin/bash
+[[ "$1" == enable ]] || exit 1
+echo enabled >> events
+STUB
+chmod +x Scripts/{build,repair-widget,widget-login}.sh
 
 expect_failure() {
     if ./Scripts/install.sh >out 2>&1; then fail "Unexpected successful install."; fi
@@ -50,6 +55,12 @@ expect_failure
 rm incoming/unsigned
 ./Scripts/install.sh
 [[ ! -e "$dest/removed" && "$(cat "$dest/version")" == new ]]
+[[ "$(tail -1 events)" == opened ]]
+./Scripts/install.sh --with-widget-login
+[[ "$(tail -1 events)" == enabled ]]
+: > events
+if ./Scripts/install.sh --unknown >/dev/null 2>&1; then fail "Accepted an invalid option."; fi
+[[ ! -s events ]]
 mv "$dest" original
 ln -s "$sandbox/original" "$dest"
 expect_failure
@@ -58,5 +69,5 @@ plutil -replace CFBundleIdentifier -string invalid.bundle original/Contents/Info
 unlink "$dest"
 mv original "$dest"
 expect_failure
-[[ "$(cat "$dest/version")" == new && "$(tail -1 events)" == opened ]]
+[[ "$(cat "$dest/version")" == new && ! -s events ]]
 echo "PASS first install, atomic replacement, registration rollback, signature, identity and symlink guards"

@@ -6,8 +6,11 @@ Use `./Scripts/verify.sh` to run the default offline suite and build the host an
 | --- | --- | --- |
 | CLI protocol, date handling or cache | `App/CodexClient.swift` and `Shared/Usage.swift` | `./Scripts/test.sh` |
 | Host and widget transport | `App/SnapshotServer.swift` and `Shared/Loopback.swift` | `./Scripts/test-bridge.sh` |
+| Widget registration at login | `WidgetCheck/` and `Scripts/widget-login.sh` | `./Scripts/test-widget-login.sh` |
 | Layout or translations | `Shared/UsageView.swift` and both language folders | `./Scripts/preview.sh` |
 | Icon | `Tools/RenderIcon.swift` | `xcrun swift Tools/RenderIcon.swift` |
+
+For login recovery changes, test missing registration, disabled widgets and failed queries separately. Only confirmed absence should trigger repair. Keep the offline suite isolated from the user’s LaunchAgents and desktop layout.
 
 For a protocol change, reduce the example to artificial values in [MockServer.swift](Tests/Fixtures/MockServer.swift). Cover both a successful reply and the failure mode. Keep the display snapshot independent from the raw reply. Do not attach CLI logs, authentication files, account identifiers or actual usage records to an issue.
 
